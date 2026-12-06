@@ -36,6 +36,7 @@ import{getFirestore,collection,doc,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot}
 const CONFIG={apiKey:"AIzaSyDm4MEa_DRqsY-cExQ6gV6F_JP5ZuT6U6Y",authDomain:"orden-en-casa-1584c.firebaseapp.com",projectId:"orden-en-casa-1584c",appId:"1:190396850289:web:d2e5281b8b0f1f14263bd0"};
 const PREMIO_SEMANA="Elegir la película del viernes 🎬";
 const FAMILIA="Philipp y Victoria";
+const HORA_LIBRE=14; // desde esta hora, las tareas sin elegir quedan libres para cualquiera
 /* ============================ */
 
 const $=s=>document.querySelector(s);
@@ -52,26 +53,52 @@ const val=(u,v)=>u==="sin"?"👤 Seguimiento":u==="clp"?clp(v):u==="puntos"?v+" 
 const msg=x=>x.code==="permission-denied"?"No tienes permiso para eso.":(x.code||"").startsWith("auth/")?"Correo o clave incorrectos.":x.message;
 const EJ=[["Tender la cama",1,"diaria",1,"puntos",10],["Poner la mesa",1,"diaria",1,"puntos",10],["Regar las plantas",1,"semanal",1,"puntos",10],["Lavar los platos",2,"diaria",1,"puntos",20],["Ordenar el cuarto",2,"semanal",1,"puntos",20],["Sacar la basura",3,"veces",3,"puntos",40],["Limpiar el baño",3,"semanal",1,"puntos",40],["Cocina caliente y químicos",4,"semanal",1,"sin",0,"adultos"],["Revisar las tareas de los niños",4,"diaria",1,"sin",0,"adultos"]];
 
-const S={user:null,users:[],tasks:[],logs:[],ok:{},tab:null,edit:null,ready:false};
+const S={user:null,users:[],tasks:[],logs:[],claims:[],ok:{},tab:null,edit:null,ready:false};
 if(CONFIG.apiKey.startsWith("PEGA")){$("#app").innerHTML='<div class="card"><b>Falta la configuración</b><p>Abre <code>index.html</code> y pega los datos de tu proyecto Firebase en <code>CONFIG</code>. Los pasos están en el README.</p></div>';throw 0}
 const app=initializeApp(CONFIG),auth=getAuth(app),db=getFirestore(app);
 let un=[];
-const sub=()=>{un=["users","tasks","logs"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))))};
+const sub=()=>{un=["users","tasks","logs","claims"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))))};
 onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;if(u)sub();render()});
 
 const esAdulto=w=>w==="adultos"||S.users.some(u=>u.id===w&&u.role==="admin");
 const quien=t=>t.who==="todos"?"Todos los niños":t.who==="adultos"?"Ambos adultos":esc(U(t.who)?.name);
 const U=id=>S.users.find(u=>u.id===id),me=()=>U(S.user.uid),admin=()=>me().role==="admin";
-const lim=t=>t.freq==="veces"?(t.times||1):1;
-const used=t=>S.logs.filter(l=>l.taskId===t.id&&l.uid===S.user.uid&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).length;
+const uno=t=>t.modo==="rotar"||t.modo==="elegir";
+const lim=t=>uno(t)?1:t.freq==="veces"?(t.times||1):1;
+const used=t=>S.logs.filter(l=>l.taskId===t.id&&(uno(t)||l.uid===S.user.uid)&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).length;
+const dn=d=>Math.floor(new Date(d+"T12:00:00Z")/864e5);
+const per=t=>t.freq==="diaria"?today():thisWk();
+const pidx=t=>t.freq==="diaria"?dn(today()):Math.floor(dn(thisWk())/7);
+const kidsL=()=>S.users.filter(u=>u.role==="kid").sort((a,b)=>a.id.localeCompare(b.id));
+const rot=()=>S.tasks.filter(t=>t.active&&t.modo==="rotar"&&t.who==="todos").sort((a,b)=>a.id.localeCompare(b.id));
+const resp=t=>{const ks=kidsL();if(!ks.length)return null;if(t.modo==="rotar")return ks[(pidx(t)+Math.max(0,rot().findIndex(x=>x.id===t.id)))%ks.length];const c=S.claims.find(x=>x.id===t.id+"_"+per(t));return c?U(c.uid):null};
+const turno=()=>{const ks=kidsL();return ks.length?ks[(dn(today())+S.claims.filter(c=>c.date===today()).length)%ks.length]:null};
+const libre=()=>new Date().getHours()>=HORA_LIBRE;
+const MO={"":"Cualquier momento",m:"🌅 Mañana",d:"☀️ Mediodía",t:"🌇 Tarde",n:"🌙 Noche"};
+const mord=t=>{const i=["m","d","t","n"].indexOf(t.momento||"");return i<0?9:i};
+const sortM=ts=>ts.slice().sort((a,b)=>mord(a)-mord(b));
 const bal=id=>{let p=0,c=0,g=[];const ls=S.logs.filter(l=>l.uid===id&&l.status==="validada"&&!l.paid);ls.forEach(l=>{const m=Math.round(l.value*l.pct/100);if(l.unit==="puntos")p+=m;else if(l.unit==="clp")c+=m;else if(l.pct>=50)g.push(l.value)});return{p,c,g,ls}};
 const balH=b=>`⭐ ${b.p} pts · 💵 ${clp(b.c)}${b.g.length?" · 🎁 "+b.g.map(esc).join(", "):""}`;
 const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${esc(k)}"${String(v)===k?" selected":""}>${t}</option>`).join("");
 
-const tcard=t=>{const u=used(t),m=lim(t);return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]} · ${u}/${m}</div>${u>=m?"✅ ¡Listo!":`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>`}</div>`};
+const tcard=t=>{const u=used(t),m=lim(t),c=t.modo==="elegir"?S.claims.find(x=>x.id===t.id+"_"+per(t)):null;return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]} · ${t.momento?MO[t.momento]+" · ":""}${t.modo==="rotar"?"🔄 Hoy te toca":t.modo==="elegir"?"🙋 La elegiste":u+"/"+m}</div>${u>=m?"✅ ¡Listo!":`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>${c?`<button class="g" data-act="drop" data-id="${c.id}">Soltar</button>`:""}`}</div>`};
 function hoy(){
- const ts=S.tasks.filter(t=>t.active&&t.level<4&&(t.who==="todos"||t.who===S.user.uid));
- return"<h2>☀️ Para hoy</h2>"+(ts.map(tcard).join("")||'<div class="card">Aún no hay tareas. ¡Propón una en la pestaña Tareas!</div>');
+ const uid=S.user.uid,all=sortM(S.tasks.filter(t=>t.active&&t.level<4&&(t.who==="todos"||t.who===uid)));
+ const mine=[],pick=[],other=[];
+ all.forEach(t=>{
+  if(t.who===uid||!uno(t))mine.push(t);
+  else if(t.modo==="rotar"){const r=resp(t);(r&&r.id===uid?mine:other).push(t)}
+  else{const c=S.claims.find(x=>x.id===t.id+"_"+per(t));if(!c)pick.push(t);else(c.uid===uid?mine:other).push(t)}
+ });
+ let h="<h2>☀️ Para hoy</h2>"+(mine.map(tcard).join("")||'<div class="card">Hoy no tienes tareas asignadas todavía.</div>');
+ if(pick.length){
+  const tn=turno(),mt=tn&&tn.id===uid,lib=libre();
+  h+="<h2>🙋 Para elegir</h2><div class=\"mut\">"+(lib?"Ya pasó la hora de elegir: las que quedan están libres para cualquiera.":mt?"🎯 ¡Es tu turno de elegir!":"⏳ Le toca elegir a "+esc(tn?.name))+"</div>"+
+  pick.map(t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]}${t.momento?" · "+MO[t.momento]:""}</div>${mt||lib?`<button class="b" data-act="take" data-id="${t.id}">¡La tomo!</button>`:'<span class="mut">Espera tu turno ⏳</span>'}</div>`).join("")+
+  (mt&&!lib?'<button class="g" data-act="pass">Paso mi turno</button>':"");
+ }
+ if(other.length)h+="<h2>👀 Hoy le toca a otros</h2>"+other.map(t=>{const r=resp(t);return`<div class="card mut">${esc(t.title)} → <b>${esc(r?.name)}</b>${used(t)>=1?" ✅":""}</div>`}).join("");
+ return h;
 }
 function mias(){
  const id=S.user.uid,mine=S.tasks.filter(t=>t.active&&(t.who==="adultos"||t.who===id));
@@ -80,7 +107,7 @@ function mias(){
   const meta=ts.reduce((n,t)=>n+exp(t),0),hecho=ts.reduce((n,t)=>n+Math.min(exp(t),ls.filter(l=>l.taskId===t.id).length),0),pc=meta?Math.round(100*hecho/meta):0;
   const rec=S.logs.filter(l=>l.uid===a.id).sort((x,y)=>y.date.localeCompare(x.date)).slice(0,8);
   return`<div class="card"><div class="row"><b>${esc(a.name)}</b><span class="tag">${pc}%</span></div><div class="mut">Esta semana: ${hecho} de una meta de ${meta} · ${new Set(ls.map(l=>l.date)).size} días activos · semana pasada: ${pl.length} tareas</div><div class="mut">${rec.map(l=>esc(l.title)+" ("+l.date.slice(5)+")").join(" · ")||"Sin tareas registradas todavía"}</div></div>`};
- return"<h2>☀️ Mis tareas</h2>"+(mine.map(tcard).join("")||'<div class="card">No tienes tareas asignadas. Créalas en la pestaña Tareas eligiendo «Ambos adultos» o tu nombre.</div>')+"<h2>📈 Seguimiento de adultos</h2>"+S.users.filter(u=>u.role==="admin").map(seg).join("")+'<p class="mut">Sin puntos ni premios: es solo para llevar el control.</p>';
+ return"<h2>☀️ Mis tareas</h2>"+(sortM(mine).map(tcard).join("")||'<div class="card">No tienes tareas asignadas. Créalas en la pestaña Tareas eligiendo «Ambos adultos» o tu nombre.</div>')+"<h2>📈 Seguimiento de adultos</h2>"+S.users.filter(u=>u.role==="admin").map(seg).join("")+'<p class="mut">Sin puntos ni premios: es solo para llevar el control.</p>';
 }
 function saldo(){
  const id=S.user.uid,ls=S.logs.filter(l=>l.uid===id).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,15);
@@ -92,8 +119,8 @@ function revisar(){
 }
 function tareas(){
  const e=S.edit||{},ad=admin(),kids=S.users.filter(u=>u.role==="kid"),adults=S.users.filter(u=>u.role==="admin");
- const f=`<div class="card"><b>${e.id?"Editar tarea":ad?"Nueva tarea":"Proponer una tarea"}</b><label>Nombre<input id="f-title" value="${esc(e.title)}"></label><div id="kidf"${esAdulto(e.who)?' style="display:none"':""}><label>Dificultad<select id="f-level">${opts(L,e.level||1)}</select></label><label>Qué se gana<select id="f-unit">${opts(U_,e.unit||"puntos")}</select></label><label>Valor (número, o el premio)<input id="f-value" value="${esc(e.value)}"></label></div><label>Frecuencia<select id="f-freq">${opts(F_,e.freq||"diaria")}</select></label><label>Veces por semana (si es "varias")<input id="f-times" type="number" min="1" value="${e.times||1}"></label><label>Para quién<select id="f-who">${opts({todos:"Todos los niños",...Object.fromEntries(kids.map(k=>[k.id,esc(k.name)])),...(ad?{adultos:"Ambos adultos (sin premio)",...Object.fromEntries(adults.map(k=>[k.id,"Solo "+esc(k.name)+" (adulto, sin premio)"]))}:{})},e.who||"todos")}</select></label><button class="b" data-act="save">${ad?"Guardar":"Enviar propuesta"}</button>${e.id?'<button class="g" data-act="cancel">Cancelar</button>':""}</div>`;
- const list=S.tasks.filter(t=>ad||t.level<4).map(t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]}${t.freq==="veces"?" ("+t.times+")":""} · ${quien(t)}${t.active?"":" · ⏳ propuesta sin aprobar"}</div>${ad?`<button data-act="edit" data-id="${t.id}">Editar</button><button class="b" data-act="tog" data-id="${t.id}">${t.active?"Pausar":"Aprobar"}</button><button class="r" data-act="del" data-id="${t.id}">Borrar</button>`:""}</div>`).join("");
+ const f=`<div class="card"><b>${e.id?"Editar tarea":ad?"Nueva tarea":"Proponer una tarea"}</b><label>Nombre<input id="f-title" value="${esc(e.title)}"></label><div id="kidf"${esAdulto(e.who)?' style="display:none"':""}><label>Dificultad<select id="f-level">${opts(L,e.level||1)}</select></label><label>Qué se gana<select id="f-unit">${opts(U_,e.unit||"puntos")}</select></label><label>Valor (número, o el premio)<input id="f-value" value="${esc(e.value)}"></label></div><label>Frecuencia<select id="f-freq">${opts(F_,e.freq||"diaria")}</select></label><label>Veces por semana (si es "varias")<input id="f-times" type="number" min="1" value="${e.times||1}"></label><label>Momento del día<select id="f-momento">${opts(MO,e.momento||"")}</select></label><label>Para quién<select id="f-who">${opts({todos:"Todos los niños",...Object.fromEntries(kids.map(k=>[k.id,esc(k.name)])),...(ad?{adultos:"Ambos adultos (sin premio)",...Object.fromEntries(adults.map(k=>[k.id,"Solo "+esc(k.name)+" (adulto, sin premio)"]))}:{})},e.who||"todos")}</select></label><div id="modof"${(e.who||"todos")==="todos"?"":' style="display:none"'}><label>Cómo se reparte entre los niños<select id="f-modo">${opts({cada:"Cada niño hace la suya",rotar:"Un solo niño, rota cada día 🔄",elegir:"Un solo niño, se elige en la mañana 🙋"},e.modo||"cada")}</select></label></div><button class="b" data-act="save">${ad?"Guardar":"Enviar propuesta"}</button>${e.id?'<button class="g" data-act="cancel">Cancelar</button>':""}</div>`;
+ const list=S.tasks.filter(t=>ad||t.level<4).map(t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]}${t.freq==="veces"?" ("+t.times+")":""} · ${quien(t)}${t.modo==="rotar"?" · 🔄 Rota":t.modo==="elegir"?" · 🙋 Se elige":""}${t.active?"":" · ⏳ propuesta sin aprobar"}</div>${ad?`<button data-act="edit" data-id="${t.id}">Editar</button><button class="b" data-act="tog" data-id="${t.id}">${t.active?"Pausar":"Aprobar"}</button><button class="r" data-act="del" data-id="${t.id}">Borrar</button>`:""}</div>`).join("");
  return`<h2>📋 Tareas</h2>${f}${list}${ad&&!S.tasks.length?'<button data-act="seed">Cargar tareas de ejemplo</button>':""}`;
 }
 function ranking(){
@@ -107,7 +134,7 @@ function render(){
  const A=$("#app"),N=$("#nav");$("#who").innerHTML="";N.innerHTML="";
  if(!S.ready)return;
  if(!S.user){A.innerHTML=`<div class="card"><h2>¡Hola! 👋</h2><p>Entra a la casa de ${esc(FAMILIA)}.</p><label>Correo<input id="em" type="email" autocomplete="username"></label><label>Clave<input id="pw" type="password" autocomplete="current-password"></label><button class="b" data-act="login">Entrar</button></div>`;return}
- if(!(S.ok.users&&S.ok.tasks&&S.ok.logs))return;
+ if(!(S.ok.users&&S.ok.tasks&&S.ok.logs&&S.ok.claims))return;
  if(!me()){A.innerHTML=`<div class="card"><h2>Cuéntanos quién eres</h2><label>Tu nombre<input id="pn"></label><label>Soy<select id="pr"><option value="kid">Niño o niña</option><option value="admin">Adulto (administrador)</option></select></label><button class="b" data-act="profile">Listo</button></div>`;return}
  const ad=admin(),T=ad?[["revisar","🔎 Revisar"],["mias","☀️ Mis tareas"],["tareas","📋 Tareas"],["ranking","🏆 Ranking"]]:[["hoy","☀️ Hoy"],["saldo","💰 Saldo"],["ranking","🏆 Ranking"],["tareas","📋 Tareas"]];
  if(!T.some(t=>t[0]===S.tab))S.tab=T[0][0];
@@ -116,7 +143,7 @@ function render(){
  A.innerHTML={hoy,mias,saldo,revisar,tareas,ranking}[S.tab]();
 }
 const v=id=>$("#"+id).value;
-document.addEventListener("change",e=>{if(e.target.id==="f-who"){const k=$("#kidf");if(k)k.style.display=esAdulto(e.target.value)?"none":""}});
+document.addEventListener("change",e=>{if(e.target.id==="f-who"){const k=$("#kidf");if(k)k.style.display=esAdulto(e.target.value)?"none":"";const m=$("#modof");if(m)m.style.display=e.target.value==="todos"?"":"none"}});
 document.addEventListener("click",async e=>{
  const b=e.target.closest("[data-act]");if(!b)return;
  const a=b.dataset.act,id=b.dataset.id,c=b.closest(".card"),t=S.tasks.find(x=>x.id===id),l=S.logs.find(x=>x.id===id);
@@ -125,7 +152,11 @@ document.addEventListener("click",async e=>{
   else if(a==="login")await signInWithEmailAndPassword(auth,v("em").trim(),v("pw"));
   else if(a==="out")await signOut(auth);
   else if(a==="profile"){if(!v("pn").trim())return alert("Escribe tu nombre.");await setDoc(doc(db,"users",S.user.uid),{name:v("pn").trim(),role:v("pr")})}
+  else if(a==="done"&&uno(t)&&used(t)>=1)alert("Esa tarea ya fue marcada.");
   else if(a==="done")await addDoc(collection(db,"logs"),{taskId:t.id,title:t.title,unit:t.unit,value:t.value,uid:S.user.uid,date:today(),week:thisWk(),status:admin()?"validada":"pendiente",...(admin()?{stars:0,pct:100}:{}),paid:false});
+  else if(a==="take"){try{await setDoc(doc(db,"claims",t.id+"_"+per(t)),{taskId:t.id,uid:S.user.uid,date:today(),period:per(t)})}catch(x){if(x.code==="permission-denied")alert("Otro niño tomó esa tarea antes que tú 🙂");else throw x}}
+  else if(a==="drop")await deleteDoc(doc(db,"claims",id));
+  else if(a==="pass")await setDoc(doc(db,"claims","pase_"+today()+"_"+S.claims.filter(x=>x.date===today()).length),{uid:S.user.uid,date:today(),pase:true});
   else if(a==="claim")await updateDoc(doc(db,"logs",id),{status:"reclamo"});
   else if(a==="ok")await updateDoc(doc(db,"logs",id),{status:"validada",stars:+c.querySelector(".st").value,pct:Math.min(100,Math.max(0,+c.querySelector(".pc").value||0))});
   else if(a==="redo")await deleteDoc(doc(db,"logs",id));
@@ -139,7 +170,7 @@ document.addEventListener("click",async e=>{
    if(!v("f-title").trim())return alert("Ponle nombre a la tarea.");
    const w=v("f-who"),aw=esAdulto(w),u_=aw?"sin":v("f-unit"),vl=aw?0:(u_==="premio"?v("f-value").trim():Number(v("f-value")));
    if(!aw&&u_!=="premio"&&!(vl>=0))return alert("El valor debe ser un número.");
-   const d={title:v("f-title").trim(),level:aw?4:+v("f-level"),unit:u_,value:vl,freq:v("f-freq"),times:+v("f-times")||1,who:w};
+   const d={title:v("f-title").trim(),level:aw?4:+v("f-level"),unit:u_,value:vl,freq:v("f-freq"),times:+v("f-times")||1,who:w,modo:w==="todos"?v("f-modo"):"cada",momento:v("f-momento")};
    if(S.edit?.id)await updateDoc(doc(db,"tasks",S.edit.id),d);
    else{await addDoc(collection(db,"tasks"),{...d,active:admin(),by:S.user.uid});if(!admin())alert("¡Propuesta enviada! Un adulto la revisará.")}
    S.edit=null}
