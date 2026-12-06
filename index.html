@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Casa en Orden</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#231942;--bg:#F4EFFF;--grape:#6C3CE9;--pink:#FF5D8F;--mint:#19C3A0;--sun:#FFD23F;--sky:#3BA7FF}
+*{box-sizing:border-box}
+body{margin:0;font:500 17px/1.4 Fredoka,system-ui,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:90px}
+header{background:var(--grape);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{margin:0;font-size:26px}h2{font-size:22px;margin:18px 0 6px}
+main{max-width:720px;margin:auto;padding:8px 16px}
+.card{background:#fff;border:3px solid var(--ink);border-radius:18px;box-shadow:4px 4px 0 var(--ink);padding:12px 14px;margin:14px 0}
+button,select,input{font:inherit;color:var(--ink)}
+button{border:3px solid var(--ink);border-radius:14px;background:var(--sun);padding:8px 14px;font-weight:600;cursor:pointer;box-shadow:2px 2px 0 var(--ink);margin:4px 4px 0 0}
+button:active{transform:translate(2px,2px);box-shadow:none}
+:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.b{background:var(--mint)}.r{background:var(--pink);color:#fff}.g{background:#fff}
+input,select{border:3px solid var(--ink);border-radius:12px;padding:8px;width:100%;margin:4px 0 8px;background:#fff}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:3px solid var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;box-shadow:none;background:#fff;margin:0;padding:12px 2px;font-size:15px}
+nav button.on{background:var(--sun)}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.tag{display:inline-block;border:2px solid var(--ink);border-radius:99px;padding:0 10px;font-size:14px;background:var(--sky);color:#fff}
+.mut{opacity:.75;font-size:15px}
+label{font-size:15px}
+</style></head><body>
+<header><h1>🏠 Casa en Orden</h1><span id="who"></span></header>
+<main id="app">Cargando…</main><nav id="nav"></nav>
+<script type="module">
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import{getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getFirestore,collection,doc,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ====== CONFIGURA AQUÍ ====== */
+const CONFIG={apiKey:"AIzaSyDm4MEa_DRqsY-cExQ6gV6F_JP5ZuT6U6Y",authDomain:"orden-en-casa-1584c.firebaseapp.com",projectId:"orden-en-casa-1584c",appId:"1:190396850289:web:d2e5281b8b0f1f14263bd0"};
+const PREMIO_SEMANA="Elegir la película del viernes 🎬";
+const FAMILIA="Philipp y Victoria";
+/* ============================ */
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const day=d=>{d=d||new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const wk=i=>{const d=new Date(i+"T12:00");d.setDate(d.getDate()-(d.getDay()+6)%7);return day(d)};
+const today=()=>day(),thisWk=()=>wk(today());
+const prevWk=()=>{const d=new Date(thisWk()+"T12:00");d.setDate(d.getDate()-7);return day(d)};
+const L={1:"1 · Fácil 🌱",2:"2 · Medio 🌟",3:"3 · Difícil 🚀",4:"4 · Solo adultos 🔒"};
+const U_={puntos:"Puntos ⭐",clp:"Pesos chilenos 💵",premio:"Premio 🎁"};
+const F_={diaria:"Todos los días",semanal:"Una vez por semana",veces:"Varias veces por semana"};
+const clp=n=>"$"+Number(n).toLocaleString("es-CL");
+const val=(u,v)=>u==="sin"?"👤 Seguimiento":u==="clp"?clp(v):u==="puntos"?v+" pts":"🎁 "+esc(v);
+const msg=x=>x.code==="permission-denied"?"No tienes permiso para eso.":(x.code||"").startsWith("auth/")?"Correo o clave incorrectos.":x.message;
+const EJ=[["Tender la cama",1,"diaria",1,"puntos",10],["Poner la mesa",1,"diaria",1,"puntos",10],["Regar las plantas",1,"semanal",1,"puntos",10],["Lavar los platos",2,"diaria",1,"puntos",20],["Ordenar el cuarto",2,"semanal",1,"puntos",20],["Sacar la basura",3,"veces",3,"puntos",40],["Limpiar el baño",3,"semanal",1,"puntos",40],["Cocina caliente y químicos",4,"semanal",1,"sin",0,"adultos"],["Revisar las tareas de los niños",4,"diaria",1,"sin",0,"adultos"]];
+
+const S={user:null,users:[],tasks:[],logs:[],ok:{},tab:null,edit:null,ready:false};
+if(CONFIG.apiKey.startsWith("PEGA")){$("#app").innerHTML='<div class="card"><b>Falta la configuración</b><p>Abre <code>index.html</code> y pega los datos de tu proyecto Firebase en <code>CONFIG</code>. Los pasos están en el README.</p></div>';throw 0}
+const app=initializeApp(CONFIG),auth=getAuth(app),db=getFirestore(app);
+let un=[];
+const sub=()=>{un=["users","tasks","logs"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))))};
+onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;if(u)sub();render()});
+
+const esAdulto=w=>w==="adultos"||S.users.some(u=>u.id===w&&u.role==="admin");
+const quien=t=>t.who==="todos"?"Todos los niños":t.who==="adultos"?"Ambos adultos":esc(U(t.who)?.name);
+const U=id=>S.users.find(u=>u.id===id),me=()=>U(S.user.uid),admin=()=>me().role==="admin";
+const lim=t=>t.freq==="veces"?(t.times||1):1;
+const used=t=>S.logs.filter(l=>l.taskId===t.id&&l.uid===S.user.uid&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).length;
+const bal=id=>{let p=0,c=0,g=[];const ls=S.logs.filter(l=>l.uid===id&&l.status==="validada"&&!l.paid);ls.forEach(l=>{const m=Math.round(l.value*l.pct/100);if(l.unit==="puntos")p+=m;else if(l.unit==="clp")c+=m;else if(l.pct>=50)g.push(l.value)});return{p,c,g,ls}};
+const balH=b=>`⭐ ${b.p} pts · 💵 ${clp(b.c)}${b.g.length?" · 🎁 "+b.g.map(esc).join(", "):""}`;
+const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${esc(k)}"${String(v)===k?" selected":""}>${t}</option>`).join("");
+
+const tcard=t=>{const u=used(t),m=lim(t);return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]} · ${u}/${m}</div>${u>=m?"✅ ¡Listo!":`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>`}</div>`};
+function hoy(){
+ const ts=S.tasks.filter(t=>t.active&&t.level<4&&(t.who==="todos"||t.who===S.user.uid));
+ return"<h2>☀️ Para hoy</h2>"+(ts.map(tcard).join("")||'<div class="card">Aún no hay tareas. ¡Propón una en la pestaña Tareas!</div>');
+}
+function mias(){
+ const id=S.user.uid,mine=S.tasks.filter(t=>t.active&&(t.who==="adultos"||t.who===id));
+ const exp=t=>t.freq==="diaria"?7:t.freq==="veces"?(t.times||1):1;
+ const seg=a=>{const ts=S.tasks.filter(t=>t.active&&(t.who==="adultos"||t.who===a.id)),w=thisWk(),ls=S.logs.filter(l=>l.uid===a.id&&l.week===w),pl=S.logs.filter(l=>l.uid===a.id&&l.week===prevWk());
+  const meta=ts.reduce((n,t)=>n+exp(t),0),hecho=ts.reduce((n,t)=>n+Math.min(exp(t),ls.filter(l=>l.taskId===t.id).length),0),pc=meta?Math.round(100*hecho/meta):0;
+  const rec=S.logs.filter(l=>l.uid===a.id).sort((x,y)=>y.date.localeCompare(x.date)).slice(0,8);
+  return`<div class="card"><div class="row"><b>${esc(a.name)}</b><span class="tag">${pc}%</span></div><div class="mut">Esta semana: ${hecho} de una meta de ${meta} · ${new Set(ls.map(l=>l.date)).size} días activos · semana pasada: ${pl.length} tareas</div><div class="mut">${rec.map(l=>esc(l.title)+" ("+l.date.slice(5)+")").join(" · ")||"Sin tareas registradas todavía"}</div></div>`};
+ return"<h2>☀️ Mis tareas</h2>"+(mine.map(tcard).join("")||'<div class="card">No tienes tareas asignadas. Créalas en la pestaña Tareas eligiendo «Ambos adultos» o tu nombre.</div>')+"<h2>📈 Seguimiento de adultos</h2>"+S.users.filter(u=>u.role==="admin").map(seg).join("")+'<p class="mut">Sin puntos ni premios: es solo para llevar el control.</p>';
+}
+function saldo(){
+ const id=S.user.uid,ls=S.logs.filter(l=>l.uid===id).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,15);
+ return`<h2>💰 Mi saldo</h2><div class="card"><b>${balH(bal(id))}</b></div><h2>Mis tareas</h2>`+(ls.map(l=>`<div class="card"><div class="row"><b>${esc(l.title)}</b><span class="mut">${l.date}</span></div>${l.status==="pendiente"?"⏳ Esperando revisión":l.status==="reclamo"?"🙋 Revisión pedida":`${"⭐".repeat(l.stars)} · cumplimiento ${l.pct}% · ${l.unit==="premio"?(l.pct>=50?val("premio",l.value):"sin premio"):val(l.unit,Math.round(l.value*l.pct/100))}${l.paid?" · pagado ✅":`<br><button class="g" data-act="claim" data-id="${l.id}">Pedir revisión</button>`}`}</div>`).join("")||'<div class="card">Todavía no has marcado tareas.</div>');
+}
+function revisar(){
+ const ls=S.logs.filter(l=>l.status==="pendiente"||l.status==="reclamo");
+ return"<h2>🔎 Por revisar</h2>"+(ls.map(l=>`<div class="card" data-id="${l.id}"><div class="row"><b>${esc(l.title)}</b><span class="mut">${esc(U(l.uid)?.name)} · ${l.date}</span></div>${l.status==="reclamo"?'<span class="tag" style="background:var(--pink)">Pidió revisión</span><br>':""}<label>Estrellas<select class="st">${[5,4,3,2,1].map(n=>`<option value="${n}"${n===(l.stars||5)?" selected":""}>${"⭐".repeat(n)}</option>`).join("")}</select></label><label>% de cumplimiento (se aplica al pago)<input class="pc" type="number" min="0" max="100" step="5" value="${l.pct??100}"></label><button class="b" data-act="ok" data-id="${l.id}">Validar</button><button class="r" data-act="redo" data-id="${l.id}">Que lo rehaga</button></div>`).join("")||'<div class="card">Todo revisado 🎉</div>');
+}
+function tareas(){
+ const e=S.edit||{},ad=admin(),kids=S.users.filter(u=>u.role==="kid"),adults=S.users.filter(u=>u.role==="admin");
+ const f=`<div class="card"><b>${e.id?"Editar tarea":ad?"Nueva tarea":"Proponer una tarea"}</b><label>Nombre<input id="f-title" value="${esc(e.title)}"></label><div id="kidf"${esAdulto(e.who)?' style="display:none"':""}><label>Dificultad<select id="f-level">${opts(L,e.level||1)}</select></label><label>Qué se gana<select id="f-unit">${opts(U_,e.unit||"puntos")}</select></label><label>Valor (número, o el premio)<input id="f-value" value="${esc(e.value)}"></label></div><label>Frecuencia<select id="f-freq">${opts(F_,e.freq||"diaria")}</select></label><label>Veces por semana (si es "varias")<input id="f-times" type="number" min="1" value="${e.times||1}"></label><label>Para quién<select id="f-who">${opts({todos:"Todos los niños",...Object.fromEntries(kids.map(k=>[k.id,esc(k.name)])),...(ad?{adultos:"Ambos adultos (sin premio)",...Object.fromEntries(adults.map(k=>[k.id,"Solo "+esc(k.name)+" (adulto, sin premio)"]))}:{})},e.who||"todos")}</select></label><button class="b" data-act="save">${ad?"Guardar":"Enviar propuesta"}</button>${e.id?'<button class="g" data-act="cancel">Cancelar</button>':""}</div>`;
+ const list=S.tasks.filter(t=>ad||t.level<4).map(t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${val(t.unit,t.value)}</span></div><div class="mut">${L[t.level]} · ${F_[t.freq]}${t.freq==="veces"?" ("+t.times+")":""} · ${quien(t)}${t.active?"":" · ⏳ propuesta sin aprobar"}</div>${ad?`<button data-act="edit" data-id="${t.id}">Editar</button><button class="b" data-act="tog" data-id="${t.id}">${t.active?"Pausar":"Aprobar"}</button><button class="r" data-act="del" data-id="${t.id}">Borrar</button>`:""}</div>`).join("");
+ return`<h2>📋 Tareas</h2>${f}${list}${ad&&!S.tasks.length?'<button data-act="seed">Cargar tareas de ejemplo</button>':""}`;
+}
+function ranking(){
+ const w=thisWk(),p=prevWk(),st=(id,k)=>{const ls=S.logs.filter(l=>l.uid===id&&l.week===k&&l.status==="validada");return{n:ls.length,s:ls.reduce((a,l)=>a+l.stars,0),d:new Set(ls.map(l=>l.date)).size}};
+ const rows=S.users.filter(u=>u.role==="kid").map(k=>{const a=st(k.id,w),b=st(k.id,p);return{k,a,imp:a.n>b.n,sc:a.s+3*a.d+(a.n>b.n?5:0)}}).sort((x,y)=>y.sc-x.sc);
+ let h=`<h2>🏆 Ranking de la semana</h2><div class="mut">Premio: ${esc(PREMIO_SEMANA)}</div>`+rows.map((r,i)=>`<div class="card"><div class="row"><b>${["🥇","🥈"][i]||"🏅"} ${esc(r.k.name)}</b><span class="tag">${r.sc} pts</span></div><div class="mut">${r.a.n} tareas · ${r.a.d} días activos · ⭐${r.a.s}${r.imp?" · 📈 ¡mejoró!":""}</div></div>`).join("")+'<p class="mut">Suma las estrellas, 3 por cada día con tareas y 5 si hizo más que la semana pasada.</p>';
+ if(admin())h+="<h2>💵 Pagos pendientes</h2>"+S.users.filter(u=>u.role==="kid").map(k=>`<div class="card"><b>${esc(k.name)}</b><br>${balH(bal(k.id))}<br><button class="b" data-act="pay" data-id="${k.id}">Marcar como pagado</button></div>`).join("");
+ return h;
+}
+function render(){
+ const A=$("#app"),N=$("#nav");$("#who").innerHTML="";N.innerHTML="";
+ if(!S.ready)return;
+ if(!S.user){A.innerHTML=`<div class="card"><h2>¡Hola! 👋</h2><p>Entra a la casa de ${esc(FAMILIA)}.</p><label>Correo<input id="em" type="email" autocomplete="username"></label><label>Clave<input id="pw" type="password" autocomplete="current-password"></label><button class="b" data-act="login">Entrar</button></div>`;return}
+ if(!(S.ok.users&&S.ok.tasks&&S.ok.logs))return;
+ if(!me()){A.innerHTML=`<div class="card"><h2>Cuéntanos quién eres</h2><label>Tu nombre<input id="pn"></label><label>Soy<select id="pr"><option value="kid">Niño o niña</option><option value="admin">Adulto (administrador)</option></select></label><button class="b" data-act="profile">Listo</button></div>`;return}
+ const ad=admin(),T=ad?[["revisar","🔎 Revisar"],["mias","☀️ Mis tareas"],["tareas","📋 Tareas"],["ranking","🏆 Ranking"]]:[["hoy","☀️ Hoy"],["saldo","💰 Saldo"],["ranking","🏆 Ranking"],["tareas","📋 Tareas"]];
+ if(!T.some(t=>t[0]===S.tab))S.tab=T[0][0];
+ $("#who").innerHTML=`${esc(me().name)} <button class="g" data-act="out">Salir</button>`;
+ N.innerHTML=T.map(([k,t])=>`<button class="${k===S.tab?"on":""}" data-act="tab" data-t="${k}">${t}</button>`).join("");
+ A.innerHTML={hoy,mias,saldo,revisar,tareas,ranking}[S.tab]();
+}
+const v=id=>$("#"+id).value;
+document.addEventListener("change",e=>{if(e.target.id==="f-who"){const k=$("#kidf");if(k)k.style.display=esAdulto(e.target.value)?"none":""}});
+document.addEventListener("click",async e=>{
+ const b=e.target.closest("[data-act]");if(!b)return;
+ const a=b.dataset.act,id=b.dataset.id,c=b.closest(".card"),t=S.tasks.find(x=>x.id===id),l=S.logs.find(x=>x.id===id);
+ try{
+  if(a==="tab"){S.tab=b.dataset.t;S.edit=null}
+  else if(a==="login")await signInWithEmailAndPassword(auth,v("em").trim(),v("pw"));
+  else if(a==="out")await signOut(auth);
+  else if(a==="profile"){if(!v("pn").trim())return alert("Escribe tu nombre.");await setDoc(doc(db,"users",S.user.uid),{name:v("pn").trim(),role:v("pr")})}
+  else if(a==="done")await addDoc(collection(db,"logs"),{taskId:t.id,title:t.title,unit:t.unit,value:t.value,uid:S.user.uid,date:today(),week:thisWk(),status:admin()?"validada":"pendiente",...(admin()?{stars:0,pct:100}:{}),paid:false});
+  else if(a==="claim")await updateDoc(doc(db,"logs",id),{status:"reclamo"});
+  else if(a==="ok")await updateDoc(doc(db,"logs",id),{status:"validada",stars:+c.querySelector(".st").value,pct:Math.min(100,Math.max(0,+c.querySelector(".pc").value||0))});
+  else if(a==="redo")await deleteDoc(doc(db,"logs",id));
+  else if(a==="edit"){S.edit=t;scrollTo(0,0)}
+  else if(a==="cancel")S.edit=null;
+  else if(a==="tog")await updateDoc(doc(db,"tasks",id),{active:!t.active});
+  else if(a==="del"){if(confirm("¿Borrar esta tarea?"))await deleteDoc(doc(db,"tasks",id))}
+  else if(a==="seed")for(const[x,lv,fr,tm,un_,vl,wh="todos"]of EJ)await addDoc(collection(db,"tasks"),{title:x,level:lv,freq:fr,times:tm,unit:un_,value:vl,who:wh,active:true,by:S.user.uid});
+  else if(a==="pay")for(const x of bal(id).ls)await updateDoc(doc(db,"logs",x.id),{paid:true});
+  else if(a==="save"){
+   if(!v("f-title").trim())return alert("Ponle nombre a la tarea.");
+   const w=v("f-who"),aw=esAdulto(w),u_=aw?"sin":v("f-unit"),vl=aw?0:(u_==="premio"?v("f-value").trim():Number(v("f-value")));
+   if(!aw&&u_!=="premio"&&!(vl>=0))return alert("El valor debe ser un número.");
+   const d={title:v("f-title").trim(),level:aw?4:+v("f-level"),unit:u_,value:vl,freq:v("f-freq"),times:+v("f-times")||1,who:w};
+   if(S.edit?.id)await updateDoc(doc(db,"tasks",S.edit.id),d);
+   else{await addDoc(collection(db,"tasks"),{...d,active:admin(),by:S.user.uid});if(!admin())alert("¡Propuesta enviada! Un adulto la revisará.")}
+   S.edit=null}
+ }catch(x){if(x!==0)alert(msg(x))}
+ render();
+});
+</script></body></html>
