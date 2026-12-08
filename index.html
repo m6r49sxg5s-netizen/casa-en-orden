@@ -93,11 +93,11 @@ const val=(u,v)=>u==="sin"?"👤 Seguimiento":u==="clp"?clp(v):u==="puntos"?v+" 
 const msg=x=>x.code==="permission-denied"?"No tienes permiso para eso.":(x.code||"").startsWith("auth/")?"Correo o clave incorrectos.":x.message;
 const EJ=[["Tender la cama",1,"diaria",1,"puntos",10],["Poner la mesa",1,"diaria",1,"puntos",10],["Regar las plantas",1,"semanal",1,"puntos",10],["Lavar los platos",2,"diaria",1,"puntos",20],["Ordenar el cuarto",2,"semanal",1,"puntos",20],["Sacar la basura",3,"veces",3,"puntos",40],["Limpiar el baño",3,"semanal",1,"puntos",40],["Cocina caliente y químicos",4,"semanal",1,"sin",0,"adultos"],["Revisar las tareas de los niños",4,"diaria",1,"sin",0,"adultos"]];
 
-const S={user:null,users:[],tasks:[],logs:[],claims:[],ajustes:[],ok:{},tab:null,edit:null,ready:false};
+const S={user:null,users:[],tasks:[],logs:[],claims:[],ajustes:[],pelis:[],ok:{},tab:null,edit:null,ready:false};
 if(CONFIG.apiKey.startsWith("PEGA")){$("#app").innerHTML='<div class="card"><b>Falta la configuración</b><p>Abre <code>index.html</code> y pega los datos de tu proyecto Firebase en <code>CONFIG</code>. Los pasos están en el README.</p></div>';throw 0}
 const app=initializeApp(CONFIG),auth=getAuth(app),db=getFirestore(app);
 let un=[];
-const sub=()=>{un=["users","tasks","logs","claims","ajustes"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","pago"),s=>{S.cfg=s.exists()?s.data():{};S.ok.cfg=1;render()},x=>alert(msg(x))))};
+const sub=()=>{un=["users","tasks","logs","claims","ajustes","pelis"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","pago"),s=>{S.cfg=s.exists()?s.data():{};S.ok.cfg=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","metas"),s=>{S.metas=s.exists()?s.data():{};S.ok.metas=1;render()},x=>alert(msg(x))))};
 onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;if(u)sub();render()});
 
 const esAdulto=w=>w==="adultos"||S.users.some(u=>u.id===w&&u.role==="admin");
@@ -132,6 +132,12 @@ const nextWk=()=>{const d=new Date(thisWk()+"T12:00");d.setDate(d.getDate()+7);r
 const fmtD=x=>x.slice(8)+"/"+x.slice(5,7);
 const metaKid=id=>{const n=Math.max(1,kidsL().length);return S.tasks.filter(t=>vig(t)&&t.tipo==="dificil"&&t.level<4&&(t.who==="todos"||t.who===id)).reduce((a,t)=>{const o=t.freq==="diaria"?7:t.freq==="veces"?(t.times||1):1;return a+o*ptsT(t)*(t.who==="todos"&&uno(t)?1/n:1)},0)};
 const tasa=(id,w)=>{const m=metaKid(id);return m?presup(w)/m:0};
+const prevOf=w=>{const d=new Date(w+"T12:00");d.setDate(d.getDate()-7);return day(d)};
+const ptsSemana=(id,w)=>{const ls=S.logs.filter(l=>l.uid===id&&l.week===w&&l.status==="validada"&&l.unit!=="sin");return Math.max(0,ls.reduce((a,l)=>a+Math.round(l.value*l.pct/100),0)-S.ajustes.filter(x=>x.tipo==="desc"&&x.uid===id&&x.week===w).reduce((a,x)=>a+x.pts,0))};
+const metaSemanal=(id,w)=>{const p=prevOf(w);if(S.logs.some(l=>l.uid===id&&l.week===p&&l.status==="validada"))return ptsSemana(id,p);return Math.round((S.metas?.pct??70)/100*metaKid(id))};
+const cumplioMeta=(id,w)=>ptsSemana(id,w)>=metaSemanal(id,w);
+const ptsHoy=id=>S.logs.filter(l=>l.uid===id&&l.date===today()&&l.status==="validada"&&l.unit==="puntos").reduce((a,l)=>a+Math.round(l.value*l.pct/100),0);
+const rachaKid=id=>{const ok=dt=>S.logs.some(l=>l.uid===id&&l.date===dt&&l.status==="validada"&&/duolingo|smartick/.test(norm(l.title)));let n=0,d=new Date(today()+"T12:00");if(!ok(day(d)))d.setDate(d.getDate()-1);while(ok(day(d))){n++;d.setDate(d.getDate()-1)}return n};
 const ptag=t=>{if(t.level>=4||esAdulto(t.who))return"👤 Seguimiento";if((t.tipo||"oblig")==="oblig")return"🧱 Básica";const p=ptsT(t),k=U(S.user.uid)?.role==="kid";return p+" pts"+(k?" · ≈"+clp(r10(p*tasa(S.user.uid,thisWk()))):"")};
 const bal=id=>{let p=0,g=[];const ls=S.logs.filter(l=>l.uid===id&&l.status==="validada"&&!l.paid),cw={},cb={};ls.forEach(l=>{const m=Math.round(l.value*l.pct/100);let c=0;if(l.unit==="premio"){if(l.pct>=50)g.push(l.value)}else if(l.unit==="clp")c=m;else{p+=m;c=l.clp!=null?l.clp:r10(m*tasa(id,l.week))}const z=l.tipo==="bonus"?cb:cw;z[l.week]=(z[l.week]||0)+c});let c=0;for(const w in cw)c+=Math.min(cw[w],presup(w));for(const w in cb)c+=Math.min(cb[w],BONUS_TOPE);const d=S.ajustes.filter(a=>a.tipo==="desc"&&a.uid===id&&!a.paid).reduce((x,a)=>x+a.pts,0);return{p:Math.max(0,p-d),c,g,ls,d}};
 const balH=b=>`⭐ ${b.p} pts · 💵 ${clp(b.c)}${b.g.length?" · 🎁 "+b.g.map(esc).join(", "):""}`;
@@ -140,7 +146,7 @@ const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${esc(k)}"${Str
 const oblHoy=id=>{const ts=S.tasks.filter(t=>vig(t)&&(t.tipo||"oblig")==="oblig"&&t.level<4&&t.freq==="diaria"&&(t.who==="todos"||t.who===id)&&(t.modo==="rotar"?resp(t)?.id===id:t.modo==="elegir"?S.claims.some(c=>c.id===t.id+"_"+per(t)&&c.uid===id):true));const f=ts.filter(t=>usedU(t,id)>=lim(t));return{tot:ts.length,hec:f.length}};
 const pant=id=>{const o=oblHoy(id),b=conv(id)?.estado==="incumplida";return{o,bloq:b,ok:!b&&o.hec>=o.tot}};
 const pctSem=id=>{const n=Math.max(1,kidsL().length),ts=S.tasks.filter(t=>vig(t)&&(t.tipo||"oblig")==="oblig"&&t.level<4&&t.freq==="diaria"&&(t.who==="todos"||t.who===id)),e=ts.reduce((a,t)=>a+(t.who==="todos"&&uno(t)?1/n:1),0),dias=dn(today())-dn(thisWk())+1,h=S.logs.filter(l=>l.uid===id&&l.week===thisWk()&&l.tipo==="oblig"&&l.status==="validada").length;return e?Math.min(100,Math.round(100*h/(e*dias))):100};
-const banner=id=>{const p=pant(id),ps=pctSem(id);return`<div class="card"><b>🧱 Obligaciones de hoy: ${p.o.hec} de ${p.o.tot}</b><div class="mut">${p.bloq?"🔒 Hoy no se desbloquean las pantallas (convivencia).":p.ok?"✅ ¡Listo para videojuegos y pantallas!":"🔒 Te faltan "+(p.o.tot-p.o.hec)+" para desbloquear las pantallas."}</div><div class="mut">Semana: ${ps}% de las obligaciones ${ps>=80?"✅ privilegios del fin de semana":"(necesitas 80% para los privilegios del fin de semana)"}</div></div>`};
+const banner=id=>{const p=pant(id),ps=pctSem(id),ph=ptsHoy(id),rc=rachaKid(id);return`<div class="card"><b>🧱 Obligaciones de hoy: ${p.o.hec} de ${p.o.tot}</b><div class="mut">${p.bloq?"🔒 Hoy no se desbloquean las pantallas (convivencia).":p.ok?"✅ ¡Listo para videojuegos y pantallas!":"🔒 Te faltan "+(p.o.tot-p.o.hec)+" para desbloquear las pantallas."}</div><div class="mut">Semana: ${ps}% de las obligaciones ${ps>=80?"✅ privilegios del fin de semana":"(necesitas 80% para los privilegios del fin de semana)"}</div><div class="mut">⭐ Puntos ganados hoy: ${ph} · 🔥 Racha Duolingo/Smartick: ${rc} día${rc===1?"":"s"}</div></div>`};
 const tcard=t=>{const u=used(t),m=lim(t),c=t.modo==="elegir"?S.claims.find(x=>x.id===t.id+"_"+per(t)):null;return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${ptag(t)}</span></div><div class="mut">${tl(t)} · ${F_[t.freq]} · ${t.modo==="rotar"?"🔄 Hoy te toca":t.modo==="elegir"?"🙋 La elegiste":u+"/"+m}</div>${crit(t)}${u>=m?"✅ ¡Listo!":`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>${c?`<button class="g" data-act="drop" data-id="${c.id}">Soltar</button>`:""}`}</div>`};
 function hoy(){
  const uid=S.user.uid,all=sortM(S.tasks.filter(t=>vig(t)&&t.level<4&&(t.who==="todos"||t.who===uid)));
@@ -180,7 +186,9 @@ function ctrl(){
 }
 function revisar(){
  const ls=S.logs.filter(l=>l.status==="pendiente"||l.status==="reclamo");
- return"<h2>🔎 Por revisar</h2>"+(ls.map(l=>`<div class="card" data-id="${l.id}"><div class="row"><b>${esc(l.title)}</b><span class="mut">${esc(U(l.uid)?.name)} · ${l.date}</span></div>${crit(S.tasks.find(x=>x.id===l.taskId)||{})}${l.status==="reclamo"?'<span class="tag" style="background:var(--pink)">Pidió revisión</span><br>':""}<label>Estrellas<select class="st">${[5,4,3,2,1].map(n=>`<option value="${n}"${n===(l.stars||5)?" selected":""}>${"⭐".repeat(n)}</option>`).join("")}</select></label><label>% de cumplimiento (se aplica al pago)<input class="pc" type="number" min="0" max="100" step="5" value="${l.pct??100}"></label><button class="b" data-act="ok" data-id="${l.id}">Validar</button><button class="r" data-act="redo" data-id="${l.id}">Que lo rehaga</button></div>`).join("")||'<div class="card">Todo revisado 🎉</div>')+ctrl();
+ const id=S.user.uid,mine=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who===id)),hechas=mine.filter(t=>usedU(t,id)>=lim(t)).length;
+ const resumen=`<div class="card"><b>📋 Resumen de hoy</b><div class="mut">Mis tareas: ${hechas} de ${mine.length} hechas · Pendientes de revisión: ${ls.length}</div></div>`;
+ return resumen+"<h2>🔎 Por revisar</h2>"+(ls.map(l=>`<div class="card" data-id="${l.id}"><div class="row"><b>${esc(l.title)}</b><span class="mut">${esc(U(l.uid)?.name)} · ${l.date}</span></div>${crit(S.tasks.find(x=>x.id===l.taskId)||{})}${l.status==="reclamo"?'<span class="tag" style="background:var(--pink)">Pidió revisión</span><br>':""}<label>Estrellas<select class="st">${[5,4,3,2,1].map(n=>`<option value="${n}"${n===(l.stars||5)?" selected":""}>${"⭐".repeat(n)}</option>`).join("")}</select></label><label>% de cumplimiento (se aplica al pago)<input class="pc" type="number" min="0" max="100" step="5" value="${l.pct??100}"></label><button class="b" data-act="ok" data-id="${l.id}">Validar</button><button class="r" data-act="redo" data-id="${l.id}">Que lo rehaga</button></div>`).join("")||'<div class="card">Todo revisado 🎉</div>')+ctrl();
 }
 function tareas(){
  const e=S.edit||{},ad=admin(),kids=S.users.filter(u=>u.role==="kid"),adults=S.users.filter(u=>u.role==="admin");
@@ -190,18 +198,28 @@ function tareas(){
  return`<h2>📋 Tareas</h2>${f}${hb}${list}${ad&&!S.tasks.length?'<button data-act="seed">Cargar tareas de ejemplo</button>':""}`;
 }
 function ranking(){
- const w=thisWk(),p=prevWk(),ks=kidsL();
- const st=(id,k)=>{const ls=S.logs.filter(l=>l.uid===id&&l.week===k&&l.status==="validada"&&l.unit!=="sin");return{n:ls.length,pts:Math.max(0,ls.reduce((a,l)=>a+Math.round(l.value*l.pct/100),0)-S.ajustes.filter(x=>x.tipo==="desc"&&x.uid===id&&x.week===k).reduce((a,x)=>a+x.pts,0)),d:new Set(ls.map(l=>l.date)).size,q:(()=>{const z=ls.filter(l=>l.tipo!=="oblig");return z.length?z.reduce((a,l)=>a+l.stars,0)/z.length:0})()}};
- const rows=ks.map(k=>{const a=st(k.id,w),b=st(k.id,p),c=Math.min(1,a.d/7),q=a.q/5,m=a.pts>0?(b.pts>0?Math.min(1,Math.max(0,.5+(a.pts-b.pts)/(2*b.pts))):1):0;return{k,a,b,sc:Math.round(100*(.4*c+.3*q+.3*m))}}).sort((x,y)=>y.sc-x.sc);
- const emp=rows.length>1&&rows[0].sc>0&&rows[0].sc===rows[1].sc;
- let h=`<h2>🏆 Ranking de la semana</h2>`+rows.map((r,i)=>`<div class="card"><div class="row"><b>${["🥇","🥈"][i]||"🏅"} ${esc(r.k.name)}</b><span class="tag">${r.sc} / 100</span></div><div class="mut">📅 ${r.a.d} de 7 días · ⭐ ${r.a.q?r.a.q.toFixed(1):"–"} de calidad · 📈 ${r.a.pts} pts (semana pasada: ${r.b.pts})</div></div>`).join("");
- if(rows.length&&rows[0].sc>0)h+=emp?`<div class="card">🤝 Van empatados: se alternan para elegir ${esc(PREMIO_SEMANA)}.</div>`:`<div class="card">Si la semana terminara hoy:<br>🎬 ${esc(rows[0].k.name)}: ${esc(PREMIO_SEMANA)}${rows[1]?`<br>🍿 ${esc(rows[1].k.name)}: ${esc(PREMIO_CONSUELO)}`:""}</div>`;
- h+='<p class="mut">Puntaje de 0 a 100: 40% constancia (días con tareas, de 7), 30% calidad (promedio de estrellas) y 30% mejora (más puntos que tu semana pasada). Gana quien cuida más el hábito, no quien hace más tareas.</p>';
- if(admin()){
-  h+="<h2>💵 Pagos pendientes</h2>"+ks.map(k=>`<div class="card"><b>${esc(k.name)}</b><br>${balH(bal(k.id))}<br><button class="b" data-act="pay" data-id="${k.id}">Marcar como pagado</button></div>`).join("");
-  const a=presup(w),b=presup(nextWk());
-  h+=`<h2>⚙️ Presupuesto semanal</h2><div class="card"><b>Esta semana: ${clp(a)} por niño</b>${b!==a?`<br>Desde el lunes ${fmtD(nextWk())}: <b>${clp(b)}</b>`:""}<div class="mut">${ks.map(k=>esc(k.name)+": "+Math.round(metaKid(k.id))+" pts de meta · cada punto ≈ "+clp(Math.round(tasa(k.id,w)))).join("<br>")}</div><label>Nuevo monto por niño (vale desde el lunes ${fmtD(nextWk())})<input id="f-presup" type="number" min="0" step="500" value="${b}"></label><button class="b" data-act="presup">Guardar para la próxima semana</button></div>`;
+ const w=thisWk(),ks=kidsL();
+ if(!admin()){
+  const id=S.user.uid,pts=ptsSemana(id,w),meta=metaSemanal(id,w),ok=cumplioMeta(id,w);
+  const mis=S.pelis.filter(p=>p.uid===id&&p.week===w),aceptadas=S.pelis.filter(p=>p.aceptada&&p.week===w);
+  let h=`<h2>🎯 Tu meta de la semana</h2><div class="card"><b>${pts} / ${meta} pts de tareas difíciles</b><div class="mut">${ok?"✅ ¡Meta cumplida!":"Te faltan "+(meta-pts)+" pts para cumplirla."}</div></div>`;
+  h+=`<h2>🎬 Propón una película</h2><div class="card"><label>Título<input id="f-peli"></label><button class="b" data-act="peli">Proponer</button>`+
+   mis.map(p=>`<div class="mut">${esc(p.texto)} ${p.aceptada?"✅ aceptada":"⏳ por revisar"}${p.elegida?" · 🎉 elegida":""}${!p.aceptada?` <button class="g" data-act="delpeli" data-id="${p.id}">Quitar</button>`:""}</div>`).join("")+
+   `</div>`;
+  if(ok&&aceptadas.length)h+=`<h2>🙋 Elige la película del viernes</h2>`+aceptadas.map(p=>`<div class="card row"><span>${esc(p.texto)} <span class="mut">(propuso ${esc(U(p.uid)?.name)})</span></span>${p.elegida?'<span class="tag">Elegida</span>':`<button class="b" data-act="elegirpeli" data-id="${p.id}">Elegir</button>`}</div>`).join("");
+  else if(!ok)h+=`<div class="card mut">Cuando cumplas tu meta vas a poder elegir entre las películas que un adulto haya aceptado.</div>`;
+  return h;
  }
+ const estado=ks.map(k=>({k,pts:ptsSemana(k.id,w),meta:metaSemanal(k.id,w),ok:cumplioMeta(k.id,w)}));
+ let h="<h2>🎯 Metas de la semana</h2>"+estado.map(e=>`<div class="card"><div class="row"><b>${esc(e.k.name)}</b><span class="tag">${e.pts}/${e.meta} pts</span></div><div class="mut">${e.ok?"✅ cumplida":"❌ no cumplida todavía"}</div></div>`).join("");
+ const ambos=estado.length&&estado.every(e=>e.ok),ninguno=estado.length&&estado.every(e=>!e.ok);
+ h+=`<div class="card mut">${ambos?"Ambos cumplieron: los dos pueden elegir película.":ninguno?"Ninguno ha cumplido: si la semana termina así, deciden ustedes la película.":"Solo uno cumplió: ese elige entre las películas aceptadas."}</div>`;
+ const pls=S.pelis.filter(p=>p.week===w);
+ h+="<h2>🎬 Propuestas de película</h2>"+(pls.map(p=>`<div class="card row"><span>${esc(p.texto)} <span class="mut">— ${esc(U(p.uid)?.name)}</span>${p.elegida?' <span class="tag">🎉 elegida</span>':""}</span><button class="${p.aceptada?"r":"b"}" data-act="acpeli" data-id="${p.id}">${p.aceptada?"Quitar aceptación":"Aceptar"}</button></div>`).join("")||'<div class="card mut">Sin propuestas todavía esta semana.</div>');
+ h+="<h2>💵 Pagos pendientes</h2>"+ks.map(k=>`<div class="card"><b>${esc(k.name)}</b><br>${balH(bal(k.id))}<br><button class="b" data-act="pay" data-id="${k.id}">Marcar como pagado</button></div>`).join("");
+ const a=presup(w),b=presup(nextWk());
+ h+=`<h2>⚙️ Presupuesto semanal</h2><div class="card"><b>Esta semana: ${clp(a)} por niño</b>${b!==a?`<br>Desde el lunes ${fmtD(nextWk())}: <b>${clp(b)}</b>`:""}<div class="mut">${ks.map(k=>esc(k.name)+": "+Math.round(metaKid(k.id))+" pts de meta de tareas difíciles · cada punto ≈ "+clp(Math.round(tasa(k.id,w)))).join("<br>")}</div><label>Nuevo monto por niño (vale desde el lunes ${fmtD(nextWk())})<input id="f-presup" type="number" min="0" step="500" value="${b}"></label><button class="b" data-act="presup">Guardar para la próxima semana</button></div>`;
+ h+=`<h2>⚙️ Meta inicial</h2><div class="card">Se usa la primera semana de cada niño, o cualquier semana en que no haya datos validados de la semana anterior: <b>${S.metas?.pct??70}%</b> de los puntos posibles de tareas difíciles.<label>Nuevo porcentaje<input id="f-pct" type="number" min="0" max="100" step="5" value="${S.metas?.pct??70}"></label><button class="b" data-act="pct">Guardar</button></div>`;
  return h;
 }
 function reglas(){
@@ -224,14 +242,14 @@ function reglas(){
 <div class="card"><b>4️⃣ Los puntos se cambian por plata</b><br>Cada semana (de lunes a domingo) puedes ganar hasta <b>${clp(presup(w))}</b> con las tareas difíciles${yo?" ("+Math.round(metaKid(yo.id))+" pts)":""}. Hoy cada punto vale más o menos <b>${clp(Math.round(t))}</b>. El Bonus Track paga lo mismo, con un tope extra de ${clp(BONUS_TOPE)} por semana.</div>
 <div class="card"><b>5️⃣ Un adulto revisa</b><br>En las tareas difíciles y el bonus, un adulto mira lo que marcaste y pone estrellas ⭐ y un porcentaje. Si quedó a medias, se paga solo ese porcentaje. Las estrellas no cambian la plata. Si no estás de acuerdo, usa «Pedir revisión».</div>
 <div class="card"><b>6️⃣ Descuentos</b><br>Si algo queda mal hecho, un adulto puede restar 1 o 2 puntos y siempre escribe el motivo. Nunca bajas de cero ni pierdes plata ya ganada.</div>
-<div class="card"><b>7️⃣ Ranking y premio del viernes</b><br>El puntaje (0 a 100) mezcla constancia, calidad y mejorar respecto a tu semana pasada. El mejor puntaje elige: ${esc(PREMIO_SEMANA)}. El otro elige: ${esc(PREMIO_CONSUELO)}</div>
+<div class="card"><b>7️⃣ Tu meta y la película del viernes</b><br>Tu meta cada semana es igualar o superar los puntos de tareas difíciles que hiciste la semana pasada. Si es tu primera semana (o no hubo datos la semana pasada), la meta la ponen papá y mamá. Si la cumples, eliges la película del viernes entre las propuestas que un adulto haya aceptado. Si los dos cumplen, eligen los dos. Si ninguno cumple, deciden papá y mamá.</div>
 <div class="card"><b>8️⃣ Cuándo se paga</b><br>Lo que ganas se acumula en «Saldo» y un adulto te lo paga y lo marca como pagado.</div>`+(admin()?`<div class="mut">Para los adultos: el monto semanal se cambia en Ranking y vale desde el lunes siguiente. La meta de cada niño se calcula con las tareas difíciles activas: sin ellas, el punto vale $0. Conviene ajustar la lista antes del lunes.</div>`:"");
 }
 function render(){
  const A=$("#app"),N=$("#nav");$("#who").innerHTML="";N.innerHTML="";
  if(!S.ready)return;
  if(!S.user){A.innerHTML=`<div class="card"><h2>¡Hola! 👋</h2><p>Entra a la casa de ${esc(FAMILIA)}.</p><label>Correo<input id="em" type="email" autocomplete="username"></label><label>Clave<input id="pw" type="password" autocomplete="current-password"></label><button class="b" data-act="login">Entrar</button></div>`;return}
- if(!(S.ok.users&&S.ok.tasks&&S.ok.logs&&S.ok.claims&&S.ok.ajustes&&S.ok.cfg))return;
+ if(!(S.ok.users&&S.ok.tasks&&S.ok.logs&&S.ok.claims&&S.ok.ajustes&&S.ok.cfg&&S.ok.metas&&S.ok.pelis))return;
  if(!me()){A.innerHTML=`<div class="card"><h2>Cuéntanos quién eres</h2><label>Tu nombre<input id="pn"></label><label>Soy<select id="pr"><option value="kid">Niño o niña</option><option value="admin">Adulto (administrador)</option></select></label><button class="b" data-act="profile">Listo</button></div>`;return}
  const ad=admin(),T=ad?[["revisar","🔎 Revisar"],["mias","☀️ Mis tareas"],["tareas","📋 Tareas"],["ranking","🏆 Ranking"],["reglas","❓ Reglas"]]:[["hoy","☀️ Hoy"],["saldo","💰 Saldo"],["ranking","🏆 Ranking"],["tareas","📋 Tareas"],["reglas","❓ Reglas"]];
  if(!T.some(t=>t[0]===S.tab))S.tab=T[0][0];
@@ -259,6 +277,11 @@ document.addEventListener("click",async e=>{
   else if(a==="horarios"){for(const x of S.tasks)if(!x.momento&&HORARIOS[norm(x.title)])await updateDoc(doc(db,"tasks",x.id),{momento:HORARIOS[norm(x.title)]})}
   else if(a==="claim")await updateDoc(doc(db,"logs",id),{status:"reclamo"});
   else if(a==="ok"){const l=S.logs.find(x=>x.id===id),pc=Math.min(100,Math.max(0,+c.querySelector(".pc").value||0)),u={status:"validada",stars:+c.querySelector(".st").value,pct:pc};if(l&&l.unit==="puntos")u.clp=r10(Math.round(l.value*pc/100)*tasa(l.uid,l.week));await updateDoc(doc(db,"logs",id),u)}
+  else if(a==="peli"){const tx=v("f-peli").trim();if(!tx)return alert("Escribe un título.");await addDoc(collection(db,"pelis"),{week:thisWk(),uid:S.user.uid,texto:tx,aceptada:false,elegida:false,by:S.user.uid})}
+  else if(a==="delpeli")await deleteDoc(doc(db,"pelis",id));
+  else if(a==="acpeli"){const p=S.pelis.find(x=>x.id===id);await updateDoc(doc(db,"pelis",id),{aceptada:!p.aceptada})}
+  else if(a==="elegirpeli"){for(const p of S.pelis.filter(x=>x.uid===S.user.uid&&x.elegida))await updateDoc(doc(db,"pelis",p.id),{elegida:false});await updateDoc(doc(db,"pelis",id),{elegida:true})}
+  else if(a==="pct"){const n=Math.round(+v("f-pct"));if(!(n>=0&&n<=100))return alert("Pon un porcentaje entre 0 y 100.");await setDoc(doc(db,"config","metas"),{pct:n})}
   else if(a==="presup"){const n=Math.round(+v("f-presup"));if(!(n>=0))return alert("Pon un monto válido.");const cs=(S.cfg?.cambios||[]).filter(x=>x.desde<=thisWk());await setDoc(doc(db,"config","pago"),{cambios:n===presup(thisWk())?cs:[...cs,{desde:nextWk(),clp:n}]});alert("Listo ✅")}
   else if(a==="conv"){const k=c.dataset.k,e2=b.dataset.e,r=doc(db,"ajustes",today()+"_"+k+"_conv");if(e2==="ok")await deleteDoc(r);else{const m=prompt("Motivo (breve):");if(m===null)return;await setDoc(r,{tipo:"conv",uid:k,date:today(),week:thisWk(),estado:e2,motivo:m,by:S.user.uid})}}
   else if(a==="noc"){const m=prompt("¿Por qué no se cumplió? (breve)");if(m===null)return;await updateDoc(doc(db,"logs",id),{status:"incumplida",motivo:m})}
