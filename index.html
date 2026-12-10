@@ -309,13 +309,14 @@ function semana(){
   return`<tr><td class="ta">${esc(t.title)}<div class="mut">${h} de ${need}${h>=need?" ✅":over&&!opt?" ✕":""}</div></td>${cs}</tr>`};
  const sec=(tt,xs,f)=>xs.length?`<tr class="bh"><td colspan="8">${tt}</td></tr>`+xs.map(f).join(""):"";
  const body=sec("🗓️ Todos los días",ts.filter(t=>t.freq==="diaria"),rowD)+sec("📅 Una vez por semana",ts.filter(t=>t.freq==="semanal"),rowW)+sec("🔁 Varias veces por semana",ts.filter(t=>t.freq==="veces"),rowW);
+ const pantRow=kid?(()=>{let n=0;const cs=days.map(d=>{const c=d===td?"hoy":"";if(d<=td){const x=oblDe(p.id,addD(d,-1)),cv=convD(p.id,d)?.estado==="incumplida",g=(d===PANT_ARRANQUE||x.hec>=x.tot)&&!cv;if(g)n++;return`<td class="${c}" title="${g?"Pantallas ganadas":cv?"Sin pantallas: convivencia sin reparar":"Sin pantallas: el día anterior faltaron obligaciones"}">${g?"📺":"🔒"}</td>`}if(d===addD(td,1)){const o=oblDe(p.id,td),g=o.hec>=o.tot;return`<td title="${g?"Ya ganó las de mañana":"Aún faltan "+(o.tot-o.hec)+" obligaciones de hoy"}">${g?"📺":"⏳"}</td>`}return`<td class="n">·</td>`}).join("");return`<tr class="bh"><td colspan="8">📺 Pantallas del día</td></tr><tr><td class="ta">Ganadas el día anterior<div class="mut">${n} de ${days.filter(d=>d<=td).length} días</div></td>${cs}</tr>`})():"";
  const L="LMMJVSD";
  return`<h2>📆 Semana</h2><div class="row"><button class="g" data-act="semnav" data-d="-1">◀</button><b>${fmtD(ws)} al ${fmtD(we)}${off===0?" · esta semana":""}</b><button class="g" data-act="semnav" data-d="1"${off>=0?" disabled":""}>▶</button></div>`+
  (off<0?'<button class="g" data-act="semhoy">Volver a esta semana</button>':"")+
  (ad?`<div>${us.map(u=>`<button class="${u.id===p.id?"b":"g"}" data-act="semuser" data-u="${u.id}">${esc(u.name)}</button>`).join("")}</div>`:"")+
  `<div class="mut" style="margin-top:8px">${esc(p.name)}: ${E?`✅ ${H} de ${E} (${Math.round(100*H/E)}%)`:"todavía sin tareas para contar"}</div>`+
- (body?`<div class="card wk"><table class="wt"><thead><tr><th></th>${days.map((d,i)=>`<th class="${d===td?"hoy":""}">${L[i]}<div>${d.slice(8)}</div></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`:'<div class="card">No hay tareas para mostrar esta semana.</div>')+
- '<div class="mut">✅ hecha · ⏳ en revisión · ✕ no hecha · ○ falta hoy · – no tocaba · · aún no llega</div>'
+ (pantRow+body?`<div class="card wk"><table class="wt"><thead><tr><th></th>${days.map((d,i)=>`<th class="${d===td?"hoy":""}">${L[i]}<div>${d.slice(8)}</div></th>`).join("")}</tr></thead><tbody>${pantRow}${body}</tbody></table></div>`:'<div class="card">No hay tareas para mostrar esta semana.</div>')+
+ '<div class="mut">✅ hecha · ⏳ en revisión · ✕ no hecha · ○ falta hoy · – no tocaba · · aún no llega<br>📺 pantallas ganadas ese día (por las obligaciones del día anterior) · 🔒 sin pantallas · ⏳ por ganar mañana</div>'
 }
 function render(){
  const A=$("#app"),N=$("#nav");$("#who").innerHTML="";N.innerHTML="";
