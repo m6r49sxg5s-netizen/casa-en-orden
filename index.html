@@ -125,12 +125,12 @@ let un=[];
 const sub=()=>{un=["users","tasks","logs","claims","ajustes","pelis"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","pago"),s=>{S.cfg=s.exists()?s.data():{};S.ok.cfg=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","metas"),s=>{S.metas=s.exists()?s.data():{};S.ok.metas=1;render()},x=>alert(msg(x))))};
 onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;S.avisoVisto=false;if(u)sub();render()});
 
-const esAdulto=w=>w==="adultos"||S.users.some(u=>u.id===w&&u.role==="admin");
-const quien=t=>t.who==="todos"?"Todos los niños":t.who==="adultos"?"Ambos adultos":esc(U(t.who)?.name);
+const esAdulto=w=>w==="adultos"||w==="cualquiera"||S.users.some(u=>u.id===w&&u.role==="admin");
+const quien=t=>t.who==="todos"?"Todos los niños":t.who==="adultos"?"Ambos adultos":t.who==="cualquiera"?"Cualquier adulto":esc(U(t.who)?.name);
 const U=id=>S.users.find(u=>u.id===id),me=()=>U(S.user.uid),admin=()=>me().role==="admin";
 const uno=t=>t.modo==="rotar"||t.modo==="elegir";
 const lim=t=>uno(t)?1:t.freq==="veces"?(t.times||1):1;
-const usedU=(t,u)=>S.logs.filter(l=>l.taskId===t.id&&l.status!=="incumplida"&&(uno(t)||l.uid===u)&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).length;
+const usedU=(t,u)=>S.logs.filter(l=>l.taskId===t.id&&l.status!=="incumplida"&&(uno(t)||t.who==="cualquiera"||l.uid===u)&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).length;
 const used=t=>usedU(t,S.user.uid);
 const vig=t=>t.active&&(!t.desde||t.desde<=today());
 const ptsT=t=>t.tipo==="dificil"||t.tipo==="bonus"?(t.pts||DEFPTS[t.tipo]):0;
@@ -194,7 +194,8 @@ const avisoKid=()=>{const p=pant(S.user.uid),n=p.o.falta.length,nv=novedades();i
 const pantPanel=()=>{const ks=kidsL();if(!ks.length)return"";return`<div class="card"><b>📺 Pantallas</b>${ks.map(k=>{const p=pant(k.id);return`<div class="row" style="margin-top:8px"><b>${esc(k.name)}</b><span>Hoy ${p.ok?"✅":"🔒"}</span><span class="tag" style="background:${p.gan?"var(--mint)":"var(--pink)"}">${p.gan?"Mañana ✅ GANADAS":"Mañana ⏳ faltan "+(p.o.tot-p.o.hec)}</span></div>${p.ok?"":`<div class="mut">${p.bloq?"Convivencia sin reparar hoy":"Ayer faltaron "+(p.ay.tot-p.ay.hec)+" obligaciones"}</div>`}`}).join("")}<div class="mut" style="margin-top:6px">Hoy = ganadas ayer y sin problema de convivencia. Mañana = obligaciones de hoy completas.</div><a class="wa" href="${waLink()}" target="_blank" rel="noopener">📲 Enviar estado por WhatsApp</a></div>`};
 const pctSem=id=>{const n=Math.max(1,kidsL().length),ts=S.tasks.filter(t=>vig(t)&&(t.tipo||"oblig")==="oblig"&&t.level<4&&t.freq==="diaria"&&(t.who==="todos"||t.who===id)),e=ts.reduce((a,t)=>a+(t.who==="todos"&&uno(t)?1/n:1),0),dias=dn(today())-dn(thisWk())+1,h=S.logs.filter(l=>l.uid===id&&l.week===thisWk()&&l.tipo==="oblig"&&l.status==="validada").length;return e?Math.min(100,Math.round(100*h/(e*dias))):100};
 const banner=id=>{const p=pant(id),ps=pctSem(id),ph=ptsHoy(id),rc=rachaKid(id);return pantKid(p)+`<div class="card"><b>🧱 Obligaciones de hoy: ${p.o.hec} de ${p.o.tot}</b><div class="mut">${p.gan?"✅ ¡Completas!":"Te faltan "+(p.o.tot-p.o.hec)+" para ganar las pantallas de mañana."}</div><div class="mut">Semana: ${ps}% de las obligaciones ${ps>=80?"✅ privilegios del fin de semana":"(necesitas 80% para los privilegios del fin de semana)"}</div><div class="mut">⭐ Puntos ganados hoy: ${ph} · 🔥 Racha Duolingo/Smartick: ${rc} día${rc===1?"":"s"}${rc>0&&rc%RACHA_DIAS===0?" · 🎉 ¡+"+RACHA_PTS+" pts!":rc>0?" · faltan "+(RACHA_DIAS-rc%RACHA_DIAS)+" para +"+RACHA_PTS+" pts":""}</div></div>`};
-const tcard=t=>{const u=used(t),m=lim(t),c=t.modo==="elegir"?S.claims.find(x=>x.id===t.id+"_"+per(t)):null;return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${ptag(t)}</span></div><div class="mut">${tl(t)} · ${F_[t.freq]} · ${t.modo==="rotar"?"🔄 Hoy te toca":t.modo==="elegir"?"🙋 La elegiste":u+"/"+m}</div>${crit(t)}${u>=m?"✅ ¡Listo!":`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>${c?`<button class="g" data-act="drop" data-id="${c.id}">Soltar</button>`:""}`}</div>`};
+const quienHizo=t=>t.who==="cualquiera"?" · "+esc([...new Set(S.logs.filter(l=>l.taskId===t.id&&l.status!=="incumplida"&&(t.freq==="diaria"?l.date===today():l.week===thisWk())).map(l=>U(l.uid)?.name).filter(Boolean))].join(" y ")):"";
+const tcard=t=>{const u=used(t),m=lim(t),c=t.modo==="elegir"?S.claims.find(x=>x.id===t.id+"_"+per(t)):null;return`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${ptag(t)}</span></div><div class="mut">${tl(t)} · ${F_[t.freq]} · ${t.modo==="rotar"?"🔄 Hoy te toca":t.modo==="elegir"?"🙋 La elegiste":u+"/"+m}</div>${crit(t)}${u>=m?"✅ ¡Listo!"+quienHizo(t):`<button class="b" data-act="done" data-id="${t.id}">¡Hecho!</button>${c?`<button class="g" data-act="drop" data-id="${c.id}">Soltar</button>`:""}`}</div>`};
 function hoy(){
  const uid=S.user.uid,all=sortM(S.tasks.filter(t=>vig(t)&&t.level<4&&(t.who==="todos"||t.who===uid)));
  const mine=[],pick=[],other=[];
@@ -214,13 +215,13 @@ function hoy(){
  return h;
 }
 function mias(){
- const id=S.user.uid,mine=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who===id));
+ const id=S.user.uid,mine=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who==="cualquiera"||t.who===id));
  const exp=t=>t.freq==="diaria"?7:t.freq==="veces"?(t.times||1):1;
- const seg=a=>{const ts=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who===a.id)),w=thisWk(),ls=S.logs.filter(l=>l.uid===a.id&&l.week===w),pl=S.logs.filter(l=>l.uid===a.id&&l.week===prevWk());
-  const meta=ts.reduce((n,t)=>n+exp(t),0),hecho=ts.reduce((n,t)=>n+Math.min(exp(t),ls.filter(l=>l.taskId===t.id).length),0),pc=meta?Math.round(100*hecho/meta):0;
+ const seg=a=>{const ts=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who==="cualquiera"||t.who===a.id)),w=thisWk(),ls=S.logs.filter(l=>l.uid===a.id&&l.week===w),pl=S.logs.filter(l=>l.uid===a.id&&l.week===prevWk());
+  const meta=ts.reduce((n,t)=>n+exp(t),0),hecho=ts.reduce((n,t)=>n+Math.min(exp(t),(t.who==="cualquiera"?S.logs.filter(l=>l.week===w):ls).filter(l=>l.taskId===t.id).length),0),pc=meta?Math.round(100*hecho/meta):0;
   const rec=S.logs.filter(l=>l.uid===a.id).sort((x,y)=>y.date.localeCompare(x.date)).slice(0,8);
   return`<div class="card"><div class="row"><b>${esc(a.name)}</b><span class="tag">${pc}%</span></div><div class="mut">Esta semana: ${hecho} de una meta de ${meta} · ${new Set(ls.map(l=>l.date)).size} días activos · semana pasada: ${pl.length} tareas</div><div class="mut">${rec.map(l=>esc(l.title)+" ("+l.date.slice(5)+")").join(" · ")||"Sin tareas registradas todavía"}</div></div>`};
- return"<h2>☀️ Mis tareas</h2>"+(porM(mine,tcard,true)||'<div class="card">No tienes tareas asignadas. Créalas en la pestaña Tareas eligiendo «Ambos adultos» o tu nombre.</div>')+"<h2>📈 Seguimiento de adultos</h2>"+S.users.filter(u=>u.role==="admin").map(seg).join("")+'<p class="mut">Sin puntos ni premios: es solo para llevar el control.</p>';
+ return"<h2>☀️ Mis tareas</h2>"+(porM(mine,tcard,true)||'<div class="card">No tienes tareas asignadas. Créalas en la pestaña Tareas eligiendo «Ambos adultos», «Cualquier adulto» o tu nombre.</div>')+"<h2>📈 Seguimiento de adultos</h2>"+S.users.filter(u=>u.role==="admin").map(seg).join("")+'<p class="mut">Sin puntos ni premios: es solo para llevar el control. Las tareas «Cualquier adulto» cuentan para los dos cuando las hace uno.</p>';
 }
 function saldo(){
  const id=S.user.uid,ls=S.logs.filter(l=>l.uid===id&&(l.tipo!=="oblig"||l.status==="incumplida")).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,15);
@@ -233,13 +234,13 @@ function ctrl(){
 }
 function revisar(){
  const ls=S.logs.filter(l=>l.status==="pendiente"||l.status==="reclamo");
- const id=S.user.uid,mine=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who===id)),hechas=mine.filter(t=>usedU(t,id)>=lim(t)).length;
+ const id=S.user.uid,mine=S.tasks.filter(t=>vig(t)&&(t.who==="adultos"||t.who==="cualquiera"||t.who===id)),hechas=mine.filter(t=>usedU(t,id)>=lim(t)).length;
  const resumen=`<div class="card"><b>📋 Resumen de hoy</b><div class="mut">Mis tareas: ${hechas} de ${mine.length} hechas · Pendientes de revisión: ${ls.length}</div></div>`;
  return resumen+propRev()+"<h2>🔎 Por revisar</h2>"+(ls.map(l=>`<div class="card" data-id="${l.id}"><div class="row"><b>${esc(l.title)}</b><span class="mut">${esc(U(l.uid)?.name)} · ${l.date}</span></div>${crit(S.tasks.find(x=>x.id===l.taskId)||{})}${l.status==="reclamo"?'<span class="tag" style="background:var(--pink)">Pidió revisión</span><br>':""}<label>Estrellas<select class="st">${[5,4,3,2,1].map(n=>`<option value="${n}"${n===(l.stars||5)?" selected":""}>${"⭐".repeat(n)}</option>`).join("")}</select></label><label>% de cumplimiento (se aplica al pago)<input class="pc" type="number" min="0" max="100" step="5" value="${l.pct??100}"></label><button class="b" data-act="ok" data-id="${l.id}">Validar</button><button class="r" data-act="redo" data-id="${l.id}">Que lo rehaga</button></div>`).join("")||'<div class="card">Todo revisado 🎉</div>')+ctrl();
 }
 function tareas(){
  const e=S.edit||{},ad=admin(),kids=S.users.filter(u=>u.role==="kid"),adults=S.users.filter(u=>u.role==="admin");
- const f=`<div class="card"><b>${e.id?"Editar tarea":ad?"Nueva tarea":"Proponer una tarea"}</b><label>Nombre<input id="f-title" value="${esc(e.title)}"></label><div id="kidf"${esAdulto(e.who)?' style="display:none"':""}><label>Tipo<select id="f-tipo">${opts(TIPO,e.tipo||"oblig")}</select></label><div id="ptsw"${(e.tipo||"oblig")==="oblig"?' style="display:none"':""}><label>Puntos<select id="f-pts">${ptsOpts(e.tipo,e.pts)}</select></label></div><div class="mut">🧱 Obligación: no se paga y desbloquea privilegios · 💪 Difícil: da puntos y plata · 🌟 Bonus: puntos extra, con aprobación.</div></div><label>Frecuencia<select id="f-freq">${opts(F_,e.freq||"diaria")}</select></label><label>Veces por semana (si es "varias")<input id="f-times" type="number" min="1" value="${e.times||1}"></label><label>Momento del día<select id="f-momento">${opts(MO,e.momento||"")}</select></label><label>Qué cuenta como hecho<textarea id="f-criterio" rows="2">${esc(e.criterio)}</textarea></label><label>Activa desde (opcional)<input id="f-desde" type="date" value="${esc(e.desde)}"></label><label>Para quién<select id="f-who">${opts({todos:"Todos los niños",...Object.fromEntries(kids.map(k=>[k.id,esc(k.name)])),...(ad?{adultos:"Ambos adultos (sin premio)",...Object.fromEntries(adults.map(k=>[k.id,"Solo "+esc(k.name)+" (adulto, sin premio)"]))}:{})},e.who||"todos")}</select></label><div id="modof"${(e.who||"todos")==="todos"?"":' style="display:none"'}><label>Cómo se reparte entre los niños<select id="f-modo">${opts({cada:"Cada niño hace la suya",rotar:"Un solo niño, rota cada día 🔄",elegir:"Un solo niño, se elige en la mañana 🙋"},e.modo||"cada")}</select></label></div><button class="b" data-act="save">${ad?"Guardar":"Enviar propuesta"}</button>${e.id?'<button class="g" data-act="cancel">Cancelar</button>':""}</div>`;
+ const f=`<div class="card"><b>${e.id?"Editar tarea":ad?"Nueva tarea":"Proponer una tarea"}</b><label>Nombre<input id="f-title" value="${esc(e.title)}"></label><div id="kidf"${esAdulto(e.who)?' style="display:none"':""}><label>Tipo<select id="f-tipo">${opts(TIPO,e.tipo||"oblig")}</select></label><div id="ptsw"${(e.tipo||"oblig")==="oblig"?' style="display:none"':""}><label>Puntos<select id="f-pts">${ptsOpts(e.tipo,e.pts)}</select></label></div><div class="mut">🧱 Obligación: no se paga y desbloquea privilegios · 💪 Difícil: da puntos y plata · 🌟 Bonus: puntos extra, con aprobación.</div></div><label>Frecuencia<select id="f-freq">${opts(F_,e.freq||"diaria")}</select></label><label>Veces por semana (si es "varias")<input id="f-times" type="number" min="1" value="${e.times||1}"></label><label>Momento del día<select id="f-momento">${opts(MO,e.momento||"")}</select></label><label>Qué cuenta como hecho<textarea id="f-criterio" rows="2">${esc(e.criterio)}</textarea></label><label>Activa desde (opcional)<input id="f-desde" type="date" value="${esc(e.desde)}"></label><label>Para quién<select id="f-who">${opts({todos:"Todos los niños",...Object.fromEntries(kids.map(k=>[k.id,esc(k.name)])),...(ad?{adultos:"Ambos adultos (sin premio)",cualquiera:"Cualquier adulto: lo hace uno y vale por los dos (sin premio)",...Object.fromEntries(adults.map(k=>[k.id,"Solo "+esc(k.name)+" (adulto, sin premio)"]))}:{})},e.who||"todos")}</select></label><div id="modof"${(e.who||"todos")==="todos"?"":' style="display:none"'}><label>Cómo se reparte entre los niños<select id="f-modo">${opts({cada:"Cada niño hace la suya",rotar:"Un solo niño, rota cada día 🔄",elegir:"Un solo niño, se elige en la mañana 🙋"},e.modo||"cada")}</select></label></div><button class="b" data-act="save">${ad?"Guardar":"Enviar propuesta"}</button>${e.id?'<button class="g" data-act="cancel">Cancelar</button>':""}</div>`;
  const list=porM(S.tasks.filter(t=>ad||(t.level<4&&t.active)),t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag">${ptag(t)}</span></div><div class="mut">${tl(t)} · ${F_[t.freq]}${t.freq==="veces"?" ("+t.times+")":""} · ${quien(t)}${t.modo==="rotar"?" · 🔄 Rota":t.modo==="elegir"?" · 🙋 Se elige":""}${t.active?"":t.rechazada?" · ❌ propuesta rechazada":" · ⏳ propuesta sin aprobar"}${t.desde&&t.desde>today()?" · 📅 desde "+fmtD(t.desde):""}</div>${ad?`<label>Horario<select class="mm" data-id="${t.id}">${opts(MO,t.momento||"")}</select></label><button data-act="edit" data-id="${t.id}">Editar</button><button class="b" data-act="tog" data-id="${t.id}">${t.active?"Pausar":"Aprobar"}</button><button class="r" data-act="del" data-id="${t.id}">Borrar</button>`:""}</div>`);
  const hb=(ad&&S.tasks.some(t=>!t.momento&&HORARIOS[norm(t.title)])?'<button class="b" data-act="horarios">⏰ Aplicar horarios sugeridos</button>':"")+(ad&&(PLAN.some(x=>!S.tasks.some(t=>norm(t.title)===norm(x[0])))||S.tasks.some(t=>REN[norm(t.title)]))?'<button class="b" data-act="plan">📥 Cargar el plan nuevo de tareas</button>':"");
  return`<h2>📋 Tareas</h2>${f}${misProp()}${hb}${list}${ad&&!S.tasks.length?'<button data-act="seed">Cargar tareas de ejemplo</button>':""}`;
@@ -300,11 +301,12 @@ function semana(){
  const ad=admin(),us=[...kidsL(),...S.users.filter(u=>u.role==="admin")],p=ad?(U(S.semUser)||us[0]):me(),off=S.semOff||0,
   ws=addD(thisWk(),7*off),days=[0,1,2,3,4,5,6].map(i=>addD(ws,i)),we=days[6],td=today(),over=we<td,kid=p.role==="kid";
  const ls=S.logs.filter(l=>l.uid===p.id&&l.date>=ws&&l.date<=we),had=id=>ls.some(l=>l.taskId===id);
- const mine=t=>kid?(t.level<4&&(t.who==="todos"||t.who===p.id)):(t.who==="adultos"||t.who===p.id);
+ const mine=t=>kid?(t.level<4&&(t.who==="todos"||t.who===p.id)):(t.who==="adultos"||t.who==="cualquiera"||t.who===p.id);
+ const lg=t=>t.who==="cualquiera"?S.logs.filter(l=>l.date>=ws&&l.date<=we):ls;
  const ts=sortM(S.tasks.filter(t=>mine(t)&&((t.active&&(!t.desde||t.desde<=we))||had(t.id))));
  const aplica=(t,d)=>{if(t.desde&&d<t.desde)return false;if(t.who==="todos"&&uno(t)){const r=respD(t,d);return !!r&&r.id===p.id}return true};
  let E=0,H=0;
- const rowD=t=>{let e=0,h=0;const cs=days.map(d=>{const dl=ls.filter(l=>l.taskId===t.id&&l.date===d),ok=dl.some(l=>l.status==="validada"),pe=dl.some(l=>l.status==="pendiente"||l.status==="reclamo"),inc=dl.some(l=>l.status==="incumplida"),c=d===td?"hoy":"";
+ const rowD=t=>{let e=0,h=0;const cs=days.map(d=>{const dl=lg(t).filter(l=>l.taskId===t.id&&l.date===d),ok=dl.some(l=>l.status==="validada"),pe=dl.some(l=>l.status==="pendiente"||l.status==="reclamo"),inc=dl.some(l=>l.status==="incumplida"),c=d===td?"hoy":"";
    if(ok||pe){e++;h++;return`<td class="${c}" title="${d}">${ok?"✅":"⏳"}</td>`}
    if(!aplica(t,d))return`<td class="${c} n">–</td>`;
    if(d>td)return`<td class="${c} n">·</td>`;
@@ -314,7 +316,7 @@ function semana(){
  const rowW=t=>{const uo=t.who==="todos"&&uno(t),ow=uo?respD(t,ws):null;
   if(uo&&(!ow||ow.id!==p.id)&&!had(t.id))return`<tr><td class="ta">${esc(t.title)}</td><td colspan="7" class="n">${ow?"Le tocó a "+esc(ow.name):"Nadie la eligió"}</td></tr>`;
   const need=t.freq==="semanal"?1:(t.times||1),opt=t.tipo==="bonus";let h=0;
-  const cs=days.map(d=>{const dl=ls.filter(l=>l.taskId===t.id&&l.date===d),ok=dl.some(l=>l.status==="validada"),pe=dl.some(l=>l.status==="pendiente"||l.status==="reclamo"),c=d===td?"hoy":"";
+  const cs=days.map(d=>{const dl=lg(t).filter(l=>l.taskId===t.id&&l.date===d),ok=dl.some(l=>l.status==="validada"),pe=dl.some(l=>l.status==="pendiente"||l.status==="reclamo"),c=d===td?"hoy":"";
    if(ok||pe){h++;return`<td class="${c}" title="${d}">${ok?"✅":"⏳"}</td>`}return`<td class="${c} n">·</td>`}).join("");
   h=Math.min(h,need);const e=opt||!over?h:need;E+=e;H+=h;
   return`<tr><td class="ta">${esc(t.title)}<div class="mut">${h} de ${need}${h>=need?" ✅":over&&!opt?" ✕":""}</div></td>${cs}</tr>`};
@@ -358,7 +360,7 @@ document.addEventListener("click",async e=>{
   else if(a==="login")await signInWithEmailAndPassword(auth,v("em").trim(),v("pw"));
   else if(a==="out")await signOut(auth);
   else if(a==="profile"){if(!v("pn").trim())return alert("Escribe tu nombre.");await setDoc(doc(db,"users",S.user.uid),{name:v("pn").trim(),role:v("pr")})}
-  else if(a==="done"&&uno(t)&&used(t)>=1)alert("Esa tarea ya fue marcada.");
+  else if(a==="done"&&(uno(t)||t.who==="cualquiera")&&used(t)>=lim(t))alert("Esa tarea ya fue marcada.");
   else if(a==="done"){const T=t.tipo||"oblig",aw=esAdulto(t.who),auto=admin()||T==="oblig";await addDoc(collection(db,"logs"),{taskId:t.id,title:t.title,tipo:aw?"adulto":T,unit:aw?"sin":"puntos",value:aw?0:ptsT(t),uid:S.user.uid,date:today(),week:thisWk(),status:auto?"validada":"pendiente",...(auto?{stars:0,pct:100}:{}),paid:false})}
   else if(a==="take"){try{await setDoc(doc(db,"claims",t.id+"_"+per(t)),{taskId:t.id,uid:S.user.uid,date:today(),period:per(t)})}catch(x){if(x.code==="permission-denied")alert("Otro niño tomó esa tarea antes que tú 🙂");else throw x}}
   else if(a==="drop")await deleteDoc(doc(db,"claims",id));
