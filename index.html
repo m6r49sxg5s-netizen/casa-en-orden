@@ -7,6 +7,7 @@
 <link rel="icon" type="image/png" href="favicon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Casa en Orden">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#6C3CE9">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -75,6 +76,7 @@ const PRESUPUESTO_INICIAL=3000; // pesos por niño por semana (se cambia desde l
 const PREMIO_CONSUELO="Elegir el snack de la película 🍿";
 const HORA_LIBRE=14; // desde esta hora, las tareas sin elegir quedan libres para cualquiera
 const BONUS_TOPE=2000; // pesos extra por semana que se pueden ganar con Bonus Track (aparte del presupuesto)
+const VAPID_PUBLIC="BFb79hVIT3-9zkCTAKK-9H5viZd1DnYTbjATe89ynujNK-0BVSJ7V8tzLwAbTt_IliYw-DAaVS2S-H2nmpTljK4"; // clave pública para los avisos (ver README, sección Avisos)
 const V="2026-12-14"; // inicio de vacaciones
 const REN={"recoger ropa seca de la logia y guardarla":["Guardar mi ropa seca","t"],"pasar la aspiradora":["Despejar mi pieza para el robot aspirador","m"]};
 // título, tipo, puntos, frecuencia, veces, momento, para quién, reparto, activa desde, qué cuenta como hecho
@@ -122,9 +124,10 @@ const EJ=[["Tender la cama",1,"diaria",1,"puntos",10],["Poner la mesa",1,"diaria
 const S={user:null,users:[],tasks:[],logs:[],claims:[],ajustes:[],pelis:[],ok:{},tab:null,edit:null,ready:false};
 if(CONFIG.apiKey.startsWith("PEGA")){$("#app").innerHTML='<div class="card"><b>Falta la configuración</b><p>Abre <code>index.html</code> y pega los datos de tu proyecto Firebase en <code>CONFIG</code>. Los pasos están en el README.</p></div>';throw 0}
 const app=initializeApp(CONFIG),auth=getAuth(app),db=getFirestore(app);
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 let un=[];
 const sub=()=>{un=["users","tasks","logs","claims","ajustes","pelis"].map(k=>onSnapshot(collection(db,k),s=>{S[k]=s.docs.map(d=>({id:d.id,...d.data()}));S.ok[k]=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","pago"),s=>{S.cfg=s.exists()?s.data():{};S.ok.cfg=1;render()},x=>alert(msg(x))));un.push(onSnapshot(doc(db,"config","metas"),s=>{S.metas=s.exists()?s.data():{};S.ok.metas=1;render()},x=>alert(msg(x))))};
-onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;S.avisoVisto=false;if(u)sub();render()});
+onAuthStateChanged(auth,u=>{un.forEach(f=>f());un=[];S.user=u;S.ok={};S.ready=true;S.tab=null;S.avisoVisto=false;S.dispSync=false;if(u)sub();else clrBadge();render()});
 
 const esAdulto=w=>w==="adultos"||w==="cualquiera"||S.users.some(u=>u.id===w&&u.role==="admin");
 const quien=t=>t.who==="todos"?"Todos los niños":t.who==="adultos"?"Ambos adultos":t.who==="cualquiera"?"Cualquier adulto":esc(U(t.who)?.name);
@@ -177,6 +180,36 @@ const opts=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${esc(k)}"${Str
 
 const oblDe=(id,d)=>{const ts=S.tasks.filter(t=>t.active&&(!t.desde||t.desde<=d)&&(t.tipo||"oblig")==="oblig"&&t.level<4&&t.freq==="diaria"&&(t.who==="todos"||t.who===id)&&(t.modo==="rotar"?respD(t,d)?.id===id:t.modo==="elegir"?S.claims.some(c=>c.id===t.id+"_"+d&&c.uid===id):true));const f=ts.filter(t=>S.logs.filter(l=>l.taskId===t.id&&l.status!=="incumplida"&&(uno(t)||l.uid===id)&&l.date===d).length>=lim(t));return{tot:ts.length,hec:f.length,falta:ts.filter(t=>!f.includes(t))}};
 const oblHoy=id=>oblDe(id,today());
+/* ===== Avisos: insignia en el ícono + notificaciones push (iPhone/iPad, iOS 16.4+) ===== */
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const standalone=()=>navigator.standalone===true||matchMedia("(display-mode: standalone)").matches;
+const pushOk=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+const b64u=x=>{const r=atob((x+"=".repeat((4-x.length%4)%4)).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(r,c=>c.charCodeAt(0))};
+const devId=async ep=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(ep)))].map(b=>b.toString(16).padStart(2,"0")).join("").slice(0,40);
+// obligaciones del día que faltan: niños = sus obligaciones; adultos = sus tareas diarias
+const nDia=()=>{if(!S.user||!(S.ok.users&&S.ok.tasks&&S.ok.logs&&S.ok.claims)||!me())return null;const id=S.user.uid;return admin()?S.tasks.filter(t=>vig(t)&&t.freq==="diaria"&&(t.who==="adultos"||t.who==="cualquiera"||t.who===id)&&used(t)<lim(t)).length:oblHoy(id).falta.length};
+const setBadge=n=>{try{const p=n>0?navigator.setAppBadge&&navigator.setAppBadge(n):navigator.clearAppBadge&&navigator.clearAppBadge();if(p&&p.catch)p.catch(()=>{})}catch(e){}};
+const clrBadge=()=>setBadge(0);
+const badge=()=>{const n=nDia();if(n!==null)setBadge(n)};
+const guardarDisp=async sub=>setDoc(doc(db,"devices",await devId(sub.endpoint)),{uid:S.user.uid,sub:sub.toJSON(),ua:navigator.userAgent.slice(0,120),updated:today()});
+const syncDisp=async()=>{if(S.dispSync||!S.user||!pushOk()||Notification.permission!=="granted"||VAPID_PUBLIC.startsWith("PEGA"))return;S.dispSync=true;try{const reg=await navigator.serviceWorker.ready;const sb=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID_PUBLIC)});await guardarDisp(sb)}catch(e){}};
+const quitarDisp=async()=>{try{if(pushOk()){const reg=await navigator.serviceWorker.ready,sb=await reg.pushManager.getSubscription();if(sb)await deleteDoc(doc(db,"devices",await devId(sb.endpoint)))}}catch(e){}clrBadge()};
+const activarAvisos=async()=>{
+ if(ios&&!standalone())return alert("Primero agrega el sitio a la pantalla de inicio (Compartir → Agregar a inicio) y ábrelo desde ese ícono.");
+ if(!pushOk())return alert("Este dispositivo no permite avisos. En iPhone/iPad necesitas iOS 16.4 o superior y abrir el sitio desde el ícono de la pantalla de inicio.");
+ if(VAPID_PUBLIC.startsWith("PEGA"))return alert("Falta pegar la clave pública VAPID en index.html (ver README).");
+ const p=await Notification.requestPermission();
+ if(p!=="granted")return alert("No se activaron los avisos. Puedes cambiarlo en Ajustes → Notificaciones → Casa en Orden.");
+ S.dispSync=false;await syncDisp();badge();
+};
+const avisosCard=()=>{
+ if(ios&&!standalone())return`<div class="card"><b>🔔 Avisos de tareas</b><div class="mut">Para ver en el ícono cuántas obligaciones faltan: toca Compartir ⬆️ → «Agregar a inicio» (con «Abrir como app web» activado) y abre Casa en Orden desde ese ícono.</div></div>`;
+ if(!pushOk()||VAPID_PUBLIC.startsWith("PEGA"))return"";
+ const p=Notification.permission;
+ if(p==="granted")return"";
+ if(p==="denied")return`<div class="card"><b>🔕 Avisos bloqueados</b><div class="mut">Para activarlos: Ajustes → Notificaciones → Casa en Orden.</div></div>`;
+ return`<div class="card"><b>🔔 Avisos de tareas</b><div class="mut">Un aviso en la mañana, la tarde y la noche con las obligaciones que faltan, y el número en el ícono de la app.</div><button class="b" data-act="avisos">Activar avisos</button></div>`};
+
 const PANT_ARRANQUE="2026-12-14"; // primer día del sistema completo: no hay "ayer", así que las pantallas de la mañana son libres
 const pant=id=>{const hy=today(),o=oblDe(id,hy),ay=oblDe(id,addD(hy,-1)),b=conv(id)?.estado==="incumplida",arr=hy===PANT_ARRANQUE,ganoAyer=arr||ay.hec>=ay.tot;return{o,ay,arr,bloq:b,ganoAyer,ok:ganoAyer&&!b,gan:o.hec>=o.tot}};
 const pantHoyTxt=p=>p.bloq?"🔒 Hoy no hay pantallas: la convivencia no se reparó. Mañana se empieza limpio.":p.arr?"✅ Hoy es el día de arranque: pantallas libres desde la mañana.":p.ganoAyer?"✅ Hoy puedes usar pantallas desde la mañana (las ganaste ayer).":"🔒 Hoy no hay pantallas: ayer faltaron "+(p.ay.tot-p.ay.hec)+" obligaciones.";
@@ -350,8 +383,8 @@ function render(){
  if(!T.some(t=>t[0]===S.tab))S.tab=T[0][0];
  $("#who").innerHTML=`${esc(me().name)} <button class="g" data-act="out">Salir</button>`;
  N.innerHTML=T.map(([k,t])=>{const i=t.indexOf(" ");return`<button class="${k===S.tab?"on":""}" data-act="tab" data-t="${k}"><span class="ic">${t.slice(0,i)}</span><span>${t.slice(i+1)}</span>${admin()&&k==="revisar"&&nPend()?`<span class="bd">${nPend()}</span>`:""}</button>`}).join("");
- A.innerHTML=(admin()&&(S.tab==="revisar"||S.tab==="mias")?pantPanel():"")+{hoy,semana,mias,saldo,revisar,tareas,ranking,reglas}[S.tab]()+(admin()?"":avisoKid());
- rachaCheck();
+ A.innerHTML=avisosCard()+(admin()&&(S.tab==="revisar"||S.tab==="mias")?pantPanel():"")+{hoy,semana,mias,saldo,revisar,tareas,ranking,reglas}[S.tab]()+(admin()?"":avisoKid());
+ rachaCheck();badge();syncDisp();
 }
 const v=id=>$("#"+id).value;
 document.addEventListener("change",e=>{if(e.target.id==="rf-k"||e.target.id==="rf-d"){S.rf={kid:$("#rf-k").value,date:$("#rf-d").value,sel:[]};S.rfMsg="";render();return}if(e.target.classList&&e.target.classList.contains("rf-c")){S.rf=S.rf||{};S.rf.sel=[...document.querySelectorAll(".rf-c:checked")].map(x=>x.dataset.id);return}
@@ -364,13 +397,14 @@ document.addEventListener("click",async e=>{
  try{
   if(a==="tab"){S.tab=b.dataset.t;S.edit=null}
   else if(a==="avisook")S.avisoVisto=true;
+  else if(a==="avisos")await activarAvisos();
   else if(a==="olvgo"){S.tab="revisar";S.edit=null;setTimeout(()=>document.getElementById("olv")?.scrollIntoView({behavior:"smooth"}),80)}
   else if(a==="rfgo"){const kid=$("#rf-k").value,date=$("#rf-d").value,ts=[...document.querySelectorAll(".rf-c:checked")].map(x=>S.tasks.find(y=>y.id===x.dataset.id)).filter(Boolean);if(!ts.length)return alert("Marca al menos una actividad.");const a0=oblDe(kid,date);for(const k of ts){const T=k.tipo||"oblig",ob=T==="oblig";await addDoc(collection(db,"logs"),{taskId:k.id,title:k.title,tipo:T,unit:"puntos",value:ptsT(k),uid:kid,date,week:wk(date),status:ob?"validada":"pendiente",...(ob?{stars:0,pct:100}:{}),paid:false,reg:S.user.uid})}const old=S.logs;S.logs=[...old,...ts.map(k=>({taskId:k.id,uid:kid,date,week:wk(date),status:"validada"}))];const a1=oblDe(kid,date),p1=pant(kid);S.logs=old;const np=ts.filter(k=>(k.tipo||"oblig")!=="oblig").length;S.rfMsg="Registrado: "+ts.map(k=>k.title).join(", ")+". Obligaciones del "+fmtD(date)+": "+a0.hec+"/"+a0.tot+" → "+a1.hec+"/"+a1.tot+". "+(a1.hec>=a1.tot?"✅ Ganó las pantallas del "+fmtD(addD(date,1))+".":"🔒 Aún faltan "+(a1.tot-a1.hec)+".")+(date===addD(today(),-1)?" Pantallas de hoy: "+(p1.ok?"✅ sí":"🔒 no")+".":"")+(np?" "+np+" tarea(s) con puntos quedaron en «Por revisar».":"");S.rf={kid,date,sel:[]}}
   else if(a==="semnav")S.semOff=Math.min(0,(S.semOff||0)+(+b.dataset.d));
   else if(a==="semhoy")S.semOff=0;
   else if(a==="semuser")S.semUser=b.dataset.u;
   else if(a==="login")await signInWithEmailAndPassword(auth,v("em").trim(),v("pw"));
-  else if(a==="out")await signOut(auth);
+  else if(a==="out"){await quitarDisp();await signOut(auth)}
   else if(a==="profile"){if(!v("pn").trim())return alert("Escribe tu nombre.");await setDoc(doc(db,"users",S.user.uid),{name:v("pn").trim(),role:v("pr")})}
   else if(a==="done"&&(uno(t)||t.who==="cualquiera")&&used(t)>=lim(t))alert("Esa tarea ya fue marcada.");
   else if(a==="done"){const T=t.tipo||"oblig",aw=esAdulto(t.who),auto=admin()||T==="oblig";await addDoc(collection(db,"logs"),{taskId:t.id,title:t.title,tipo:aw?"adulto":T,unit:aw?"sin":"puntos",value:aw?0:ptsT(t),uid:S.user.uid,date:today(),week:thisWk(),status:auto?"validada":"pendiente",...(auto?{stars:0,pct:100}:{}),paid:false})}
@@ -413,4 +447,5 @@ document.addEventListener("click",async e=>{
  }catch(x){if(x!==0)alert(msg(x))}
  render();
 });
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)badge()});
 </script></body></html>
