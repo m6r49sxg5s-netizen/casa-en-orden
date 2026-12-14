@@ -33,12 +33,23 @@ const faltan=calcular(datos,hoy);
 const devices=await lee("devices");
 
 const resumen=ts=>{const t=ts.slice(0,3).map(x=>x.title).join(", ");return t+(ts.length>3?` y ${ts.length-3} más`:"")};
+// Bloques del día (igual que en index.html): m=mañana, d=mediodía, t=tarde, n=noche, ""=cuando puedas
+const ORD={m:0,d:1,t:2,n:3,"":4};
+const mo=t=>t.momento||"";
+const orden=ts=>ts.slice().sort((a,b)=>ORD[mo(a)]-ORD[mo(b)]);
 const mensaje=(u,ts)=>{
   const n=ts.length,kid=u.role!=="admin",nom=(u.name||"").split(" ")[0];
   const ob=n===1?"1 obligación":`${n} obligaciones`;
-  if(slot.id==="manana")return{title:`🌅 Buenos días${nom?", "+nom:""}`,body:`Hoy ${kid?"tienes":"tienen"} ${ob}: ${resumen(ts)}`};
-  if(slot.id==="tarde")return{title:`🌇 Te ${n===1?"falta":"faltan"} ${ob}`,body:(kid?"Para ganar las pantallas de mañana: ":"")+resumen(ts)};
-  return{title:`🌙 Última llamada: ${n===1?"falta":"faltan"} ${ob}`,body:(kid?"Todavía puedes ganar las pantallas de mañana: ":"")+resumen(ts)};
+  if(slot.id==="manana"){ // lo de la mañana y lo de "cuando puedas"
+    const foco=orden(ts.filter(t=>mo(t)==="m"||mo(t)==="")),resto=n-foco.length;
+    return{title:`🌅 Buenos días${nom?", "+nom:""}`,body:`Hoy ${kid?"tienes":"tienen"} ${ob}. `+(foco.length?`Esta mañana: ${resumen(foco)}`+(resto?` (y ${resto} más para el resto del día)`:"."):"Ninguna es de la mañana.")};
+  }
+  if(slot.id==="tarde"){ // lo de la tarde, con lo atrasado de la mañana y el mediodía primero
+    const atr=ts.filter(t=>mo(t)==="m"||mo(t)==="d"),foco=[...atr.map(t=>({title:"⏰ "+t.title})),...orden(ts.filter(t=>mo(t)==="t"||mo(t)===""))];
+    const noche=ts.filter(t=>mo(t)==="n");
+    return{title:`🌇 Te ${n===1?"falta":"faltan"} ${ob}`,body:(kid?"Para ganar las pantallas de mañana: ":"")+(foco.length?resumen(foco)+(noche.length?` (y ${noche.length} de la noche)`:""):"solo quedan las de la noche: "+resumen(noche))};
+  }
+  return{title:`🌙 Última llamada: ${n===1?"falta":"faltan"} ${ob}`,body:(kid?"Todavía puedes ganar las pantallas de mañana: ":"")+resumen(orden(ts))};
 };
 
 let ok=0,saltados=0,borrados=0,fallos=0;
